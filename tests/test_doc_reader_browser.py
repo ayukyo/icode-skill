@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import unittest
 import struct
+import time
 import zlib
 
 try:
@@ -65,6 +66,22 @@ class DocReaderBrowserTest(unittest.TestCase):
 
     def tearDown(self):
         self.page.close()
+
+    def wait_for_pending(self, attribute, timeout=5.0):
+        """Wait until the routed request has actually been captured.
+
+        Fixed sleeps race the page's own debounce timer (search uses 220 ms)
+        and the browser event loop on loaded CI runners. Poll the fixture
+        state instead so the assertion observes the interception, not a
+        guessed wall-clock delay.
+        """
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            value = getattr(self, attribute)
+            if value is not None:
+                return value
+            self.page.wait_for_timeout(10)
+        self.fail(f"{attribute} was not captured within {timeout:.1f}s")
 
     def route(self, route):
         from urllib.parse import urlparse, parse_qs
@@ -522,8 +539,7 @@ svg:svg.getBoundingClientRect().width,natural:svg.viewBox.baseVal.width,diagram:
         self.open_reader()
         self.hold_book = "project-main"
         self.page.locator("#doc-next").click()
-        self.page.wait_for_timeout(60)
-        self.assertIsNotNone(self.pending_chapter)
+        self.wait_for_pending("pending_chapter")
         self.assertEqual(self.page.locator("#doc-body").inner_text(), "")
         self.page.locator("#doc-version").select_option("project-dev")
         self.page.locator("#doc-body h1").wait_for()
@@ -537,8 +553,7 @@ svg:svg.getBoundingClientRect().width,natural:svg.viewBox.baseVal.width,diagram:
         self.open_reader()
         self.hold_detail = "project-dev"
         self.page.locator("#doc-version").select_option("project-dev")
-        self.page.wait_for_timeout(60)
-        self.assertIsNotNone(self.pending_book)
+        self.wait_for_pending("pending_book")
         self.page.locator("#doc-version").select_option("project-main")
         self.page.locator("#doc-body h1").wait_for()
         route, payload = self.pending_book
@@ -551,8 +566,7 @@ svg:svg.getBoundingClientRect().width,natural:svg.viewBox.baseVal.width,diagram:
         self.open_reader()
         self.hold_search = True
         self.page.locator("#doc-search").fill("旧检索")
-        self.page.wait_for_timeout(280)
-        self.assertIsNotNone(self.pending_search)
+        self.wait_for_pending("pending_search")
         self.page.locator("#doc-version").select_option("project-dev")
         self.page.locator("#doc-body h1").wait_for()
         route, payload = self.pending_search
@@ -571,8 +585,7 @@ svg:svg.getBoundingClientRect().width,natural:svg.viewBox.baseVal.width,diagram:
         self.open_reader()
         self.hold_catalog = True
         self.page.locator("#doc-refresh").click()
-        self.page.wait_for_timeout(60)
-        self.assertIsNotNone(self.pending_catalog)
+        self.wait_for_pending("pending_catalog")
         self.page.locator("#doc-scope").select_option("project")
         route, payload = self.pending_catalog
         route.fulfill(content_type="application/json", body=json.dumps(payload))
@@ -584,8 +597,7 @@ svg:svg.getBoundingClientRect().width,natural:svg.viewBox.baseVal.width,diagram:
         self.hold_catalog = True
         self.page.goto("http://reader.test/")
         self.page.locator("#workspace-docs").click()
-        self.page.wait_for_timeout(60)
-        self.assertIsNotNone(self.pending_catalog)
+        self.wait_for_pending("pending_catalog")
         self.page.locator("#workspace-tickets").click()
         route, payload = self.pending_catalog
         self.hold_catalog = False
@@ -600,8 +612,7 @@ svg:svg.getBoundingClientRect().width,natural:svg.viewBox.baseVal.width,diagram:
         self.open_reader()
         self.hold_detail = "project-dev"
         self.page.locator("#doc-version").select_option("project-dev")
-        self.page.wait_for_timeout(60)
-        self.assertIsNotNone(self.pending_book)
+        self.wait_for_pending("pending_book")
         self.page.locator("#workspace-tickets").click()
         route, payload = self.pending_book
         self.hold_detail = None
@@ -616,8 +627,7 @@ svg:svg.getBoundingClientRect().width,natural:svg.viewBox.baseVal.width,diagram:
         self.open_reader()
         self.hold_book = "project-main"
         self.page.locator("#doc-next").click()
-        self.page.wait_for_timeout(60)
-        self.assertIsNotNone(self.pending_chapter)
+        self.wait_for_pending("pending_chapter")
         self.page.locator("#workspace-tickets").click()
         route, payload = self.pending_chapter
         self.hold_book = None
@@ -651,7 +661,7 @@ svg:svg.getBoundingClientRect().width,natural:svg.viewBox.baseVal.width,diagram:
             self.page.go_back()
         self.page.locator("#doc-body h1").filter(has_text="中文标题").wait_for()
         self.page.wait_for_function("document.querySelector('#doc-content').getAttribute('aria-busy') === 'true'")
-        self.assertIsNotNone(self.pending_asset)
+        self.wait_for_pending("pending_asset")
 
     def test_delayed_image_restores_unclamped_history_position_after_layout(self):
         self.prepare_delayed_image_history()
