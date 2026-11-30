@@ -1,5 +1,6 @@
 """Final-source candidates: real Git fixtures and control-plane receipts."""
 import importlib.util
+import ast
 import json
 import os
 from pathlib import Path
@@ -13,6 +14,33 @@ ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location("candidate_control", ROOT / "tools/icode_control.py")
 ctl = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(ctl)
+DEDUP_SPEC = importlib.util.spec_from_file_location("test_manual_dedup", ROOT / "tools/manual_dedup_evidence.py")
+dedup = importlib.util.module_from_spec(DEDUP_SPEC)
+DEDUP_SPEC.loader.exec_module(dedup)
+
+
+def manual_dedup_report(workspace, ticket_id, attempt, scope):
+    """Build current AST-backed evidence for the exact fixture scope."""
+    sources = dedup.collect_sources(workspace, [scope])
+    entries = []
+    families = []
+    for relative, digest in sources.items():
+        path = Path(workspace) / relative
+        data = path.read_bytes()
+        functions = []
+        if path.suffix.lower() in {".py", ".pyi"}:
+            tree = ast.parse(data.decode("utf-8"), filename=relative)
+            for node in ast.walk(tree):
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    family = f"{relative}:{node.lineno}:{node.name}"
+                    functions.append({"line": node.lineno, "name": node.name, "family": family})
+                    families.append({"name": family, "members": [f"{relative}:{node.lineno}:{node.name}"],
+                                     "conclusion": "single", "reason": "fixture catalog entry",
+                                     "evidence": [f"{relative}:{node.lineno}"]})
+        entries.append({"path": relative, "sha256": digest, "catalog_method": "python_ast",
+                        "functions": functions})
+    return {"schema_version": 1, "ticket_id": ticket_id, "attempt": attempt,
+            "review_scope": [scope], "unobserved": [], "sources": entries, "families": families}
 
 
 class CandidateTests(unittest.TestCase):
@@ -64,7 +92,8 @@ class CandidateTests(unittest.TestCase):
     def bytes(self):
         return tuple((self.ticket / name).read_bytes() for name in (ctl.METADATA_NAME, ctl.EVENTS_NAME))
 
-    def finish_review(self, step, attempt=None, *, scope=".", after_reads=None, ok=True):
+    def finish_review(self, step, attempt=None, *, scope=".", after_reads=None, ok=True,
+                      write_dedup_trace=True):
         """Real start/check/inspection/artifact/finish ports, no gate mocking."""
         attempt = attempt or step + "-1"
         (self.ticket / "03_plan_final.md").write_text("fixture plan\n", encoding="utf-8", newline="\n")
@@ -75,6 +104,7 @@ class CandidateTests(unittest.TestCase):
         self.call("inspection", "--dir", self.ticket, "--step", step, "--phase", "prepare",
                   "--attempt", attempt, "--scope", scope, "--baselines-json", json.dumps({".": self.base}))
         report = json.loads((self.ticket / (step + "_worklist.json")).read_text(encoding="utf-8"))
+        members = {row["path"]: row["sha256"] for unit in report["units"] for row in unit["files"]}
         for phase in report["required_phases"]:
             for unit in report["units"]:
                 for row in unit["files"]:
@@ -89,12 +119,28 @@ class CandidateTests(unittest.TestCase):
             self.call("artifact", "--dir", self.ticket, "--step", step, "--attempt", attempt,
                       "--path", "source.py", "--scope", "workspace")
         else:
-            phases = ["audit"] if step == "audit" else ["reverse", "fixed", "free"]
-            coverage = {"schema_version": 1, "ticket_id": "candidate-1", "attempt": attempt,
-                        "review_scope": ["."], "coverage_status": "complete_within_scope",
+            ticket_id = ctl.load_metadata(self.ticket)["ticket_id"]
+            phases = report["required_phases"]
+            manual = manual_dedup_report(self.repo, ticket_id, attempt, scope)
+            function_count = sum(len(source["functions"]) for source in manual["sources"])
+            threshold = ctl.load_json(ROOT / "mcp/cheap-research/gates.json", "cheap gate catalog")["constants"]["dedup_min_functions"]
+            if step == "deepcheck" and write_dedup_trace:
+                trace = {"schema_version": 2, "ticket_id": ticket_id, "step": step,
+                         "gate_id": "deepcheck.dedup", "tool": "extract", "eligible": False,
+                         "attempt": attempt, "decision": "skipped_not_eligible", "attempted": False,
+                         "result": "not_applicable", "at": "2026-11-15T00:00:00Z",
+                         "evidence": {"mode": "full", "phase": "dedup", "function_count": function_count,
+                                      "threshold": threshold}}
+                (self.ticket / ".mcp_gate_trace.jsonl").write_text(json.dumps(trace) + "\n", encoding="utf-8")
+            coverage = {"schema_version": 1, "ticket_id": ticket_id, "attempt": attempt,
+                        "review_scope": [scope], "coverage_status": "complete_within_scope",
                         "unobserved": [], "dedup_unobserved": [], "dedup_status": "not_eligible",
-                        "dedup_reason": "single fixture", "read_phases": {
-                            phase: {"source.py": ctl.file_sha256(self.repo / "source.py")} for phase in phases}}
+                        "dedup_reason": "fixture AST catalog", "read_phases": {
+                            phase: dict(members) for phase in phases}}
+            if step == "audit":
+                # An audit must prove the current scope even when an earlier
+                # deepcheck exists but refers to an older candidate.
+                coverage["manual_dedup"] = manual
             name = step + "_coverage.json"
             (self.ticket / name).write_text(json.dumps(coverage), encoding="utf-8", newline="\n")
             self.call("artifact", "--dir", self.ticket, "--step", step, "--attempt", attempt, "--path", name)
@@ -336,6 +382,28 @@ class CandidateTests(unittest.TestCase):
         os.chmod(self.repo / "source.py", 0o755)
         mode = self.capture()
         self.assertNotEqual(mode["candidate_id"], unstaged["candidate_id"])
+
+    @unittest.skipUnless(sys.platform == "darwin", "requires a macOS filesystem")
+    def test_unicode_and_case_aliases_are_bound_to_real_git_candidate(self):
+        composed = "café source.py"
+        decomposed = "cafe\u0301 source.py"
+        (self.repo / composed).write_text("value = 1\n", encoding="utf-8", newline="\n")
+        unicode_before = self.capture()
+        self.assertTrue((self.repo / decomposed).exists())
+        self.assertTrue((self.repo / composed).samefile(self.repo / decomposed))
+        (self.repo / decomposed).write_text("value = 2\n", encoding="utf-8", newline="\n")
+        unicode_after = self.capture()
+        self.assertNotEqual(unicode_before["candidate_id"], unicode_after["candidate_id"])
+
+        upper = self.repo / "CaseProbe.py"
+        lower = self.repo / "caseprobe.py"
+        upper.write_text("value = 1\n", encoding="utf-8", newline="\n")
+        case_before = self.capture()
+        self.assertTrue(lower.exists())
+        self.assertTrue(upper.samefile(lower))
+        lower.write_text("value = 2\n", encoding="utf-8", newline="\n")
+        case_after = self.capture()
+        self.assertNotEqual(case_before["candidate_id"], case_after["candidate_id"])
 
     def test_untracked_scope_exclusions_checkout_and_base_drift(self):
         old = self.capture()

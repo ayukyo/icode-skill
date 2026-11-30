@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 
@@ -15,6 +16,20 @@ import pytest
 
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def shell_for_test():
+    if os.name != "nt":
+        return "bash"
+    git = shutil.which("git")
+    if git:
+        for git_root in Path(git).resolve().parents:
+            bash = git_root / "bin" / "bash.exe"
+            if bash.is_file():
+                return str(bash)
+    raise RuntimeError("Git for Windows Bash was not found; refusing the WSL bash launcher")
+
+
 spec = importlib.util.spec_from_file_location("doc_contract_control", ROOT / "tools/icode_control.py")
 ctl = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ctl)
@@ -30,7 +45,7 @@ CASES = [
     ("plan_limit", "steps/01_plan.md", "refs={int(r['redline_no'])"),
     ("log_limit", "steps/log.md", "refs={int(r['redline_no'])"),
     ("runtime", "steps/log.md", "runs=m.get('runtime_code_baselines'"),
-    ("validate", "steps/status.md", "json_cnt=len(glob.glob"),
+    ("validate", "steps/status.md", "artifact_set_report"),
     ("backup", "steps/bak.md", "by_id ="),
     ("active", "references/dir_and_metadata.md", 'p["control_root"]'),
     ("reuse", "references/dir_and_metadata.md", "STATUS=$("),
@@ -124,7 +139,8 @@ def test_documented_ticket_reader(case, name, marker, mode, tmp_path):
     dump(pointer, {"ticket_id": "doc-1", "control_root": str(ticket)})
     code = python_fragment(name, marker).replace("{ICODE_OUT_DIR}", ticket.as_posix())
     code = code.replace("{ICODE_SKILL_ROOT}", ROOT.as_posix())
-    args = [str(ticket.parent)] if case == "backup" else [str(pointer)] if case == "active" else [str(ticket)] if case == "reuse" else ["1"]
+    args = ([str(ticket.parent)] if case == "backup" else [str(pointer)] if case == "active"
+            else [str(ticket), str(ROOT)] if case == "reuse" else ["1"])
     before = hashes(ticket)
     index_before = index.read_bytes()
     # A business project's tools module must never shadow the installed skill's reader.
@@ -188,6 +204,88 @@ def test_no_raw_ticket_readers_in_executable_docs():
                         or re.search(r"json\.load\(f\)\.get\([\"']ticket_id", line)):
                     violations.append(f"{path.relative_to(ROOT)}: {line}")
     assert not violations, "Raw ticket readers bypass storage/pending checks:\n" + "\n".join(violations)
+
+
+STATUS_LITERALS = ("log_in_progress", "log_done", "init_in_progress", "plan_done",
+                   "review_in_progress", "review_done", "plan_finalized", "code_in_progress",
+                   "code_done", "deepcheck_in_progress", "deepcheck_done", "completed",
+                   "debug_in_progress", "debug_done", "lite_prepare_in_progress",
+                   "lite_prepare_done", "lite_code_in_progress", "lite_code_done",
+                   "lite_review_in_progress")
+
+
+def test_doc_status_vocabulary_is_resolved_from_the_contract():
+    """Executable doc snippets must not inline the status vocabulary.
+
+    A hardcoded mirror in SKILL.md silently rejected lite's `lite_*` states as
+    out-of-vocabulary; the profile-aware source is `load_state_machine`/`artifact_set_report`.
+    """
+    literal = re.compile(r"['\"](" + "|".join(STATUS_LITERALS) + r")['\"]")
+    violations = []
+    for path in [ROOT / "SKILL.md", *sorted((ROOT / "steps").glob("*.md")),
+                 *sorted((ROOT / "references").glob("*.md"))]:
+        for body in blocks(path.relative_to(ROOT)):
+            hits = set(literal.findall(body))
+            consults = "load_state_machine" in body or "artifact_set_report" in body
+            if len(hits) >= 3 and not consults:
+                violations.append(f"{path.relative_to(ROOT)}: {sorted(hits)}")
+    assert not violations, ("Status vocabulary must come from the workflow contract:\n"
+                            + "\n".join(violations))
+
+
+def test_status_mapping_table_covers_every_contract_state():
+    """steps/status.md 的中文映射表必须覆盖 full 与 lite 两个 profile 的全部合法状态。"""
+    text = (ROOT / "steps/status.md").read_text(encoding="utf-8")
+    table = text.split("| status | 中文说明 |", 1)[1].split("\n\n", 1)[0]
+    # 只看第一列（状态列），说明列里出现的字段名（如 lite_review_report）不算状态。
+    documented = set()
+    for line in table.splitlines():
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        if cells:
+            documented |= set(re.findall(r"`([a-z_]+)`", cells[0]))
+    expected = set()
+    for meta in ({"mode": "full"}, {"mode": "lite", "workflow_version": 1}):
+        machine = ctl.load_state_machine(meta)
+        expected |= set(machine["states"]) | set(machine.get("terminal_states_of_ticket") or [])
+    assert expected - documented == set(), f"映射表缺少状态: {sorted(expected - documented)}"
+    assert documented - expected == set(), f"映射表含词表外状态: {sorted(documented - expected)}"
+
+
+@pytest.mark.parametrize("status,expected_ok", [
+    ("lite_prepare_in_progress", True),
+    ("lite_code_done", True),
+    ("completed", True),
+    ("audit_done", False),
+])
+def test_skill_status_writeback_example_accepts_profile_states(status, expected_ok, tmp_path):
+    ticket = tmp_path / "project/.icode_output/.icode_output_1"
+    ticket.mkdir(parents=True)
+    dump(ticket / ctl.METADATA_NAME,
+         {"schema_version": 3, "ticket_id": "lite-1", "mode": "lite", "workflow_version": 1,
+          "status": status, "artifact_root": str(ticket), "completed_steps": []})
+    code = python_fragment("SKILL.md", "print('status:'")
+    code = code.replace("{ICODE_OUT_DIR}", ticket.as_posix())
+    code = code.replace("{ICODE_SKILL_ROOT}", ROOT.as_posix())
+    result = subprocess.run([sys.executable, "-X", "utf8", "-c", code],
+                            capture_output=True, text=True, encoding="utf-8")
+    assert (result.returncode == 0) == expected_ok, result.stdout + result.stderr
+    assert f"status: {status}" in result.stdout
+
+
+
+def test_full_workflow_status_examples_read_storage_v2_metadata(tmp_path):
+    ticket = tmp_path / "project/.icode_output/.icode_output_1"
+    make_ticket(ticket, "v2")
+    commands = [body for body in blocks("references/full_workflow.md")
+                if "read_metadata_readonly" in body and "python3 -c" in body]
+    assert len(commands) == 2
+    for command in commands:
+        command = command.replace("{ICODE_OUT_DIR}", ticket.as_posix())
+        command = command.replace("{ICODE_SKILL_ROOT}", ROOT.as_posix())
+        result = subprocess.run([shell_for_test(), "-c", "set -e\n" + command], cwd=ticket.parents[1],
+                                capture_output=True, text=True, encoding="utf-8")
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert "❌ 前一步产物缺失/状态异常" not in result.stdout
 
 
 def test_debug_example_uses_the_same_readonly_protocol():

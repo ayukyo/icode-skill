@@ -79,24 +79,43 @@ case "$CLIENT" in
     ;;
 esac
 
-# Resolve this once for pre-sync reconciliation and installed DOCX bootstraps.
-_docx_py_ok() { [ "$("$@" -c 'print(1)' 2>/dev/null)" = "1" ]; }
+# Resolve one Python 3.10+ interpreter for pre-sync reconciliation and DOCX bootstraps.
+_docx_py_ok() { [ "$("$@" -c 'import sys; print(int(sys.version_info >= (3, 10)))' 2>/dev/null)" = "1" ]; }
 DOCX_PYTHON=()
 if [[ -n "${ICODE_PYTHON_BIN:-}" ]]; then
-  DOCX_PYTHON=("$ICODE_PYTHON_BIN")
+  if _docx_py_ok "$ICODE_PYTHON_BIN"; then
+    DOCX_PYTHON=("$ICODE_PYTHON_BIN")
+  else
+    echo "❌ ICODE_PYTHON_BIN 必须指向可运行的 Python 3.10 或更新版本" >&2
+    exit 1
+  fi
 elif { [[ -n "${MSYSTEM:-}" ]] || [[ "$(uname -s 2>/dev/null)" == MINGW* ]] \
        || [[ "$(uname -s 2>/dev/null)" == MSYS* ]]; } && _docx_py_ok py -3; then
   DOCX_PYTHON=(py -3)
-elif _docx_py_ok python3; then
-  DOCX_PYTHON=(python3)
-elif _docx_py_ok py -3; then
-  DOCX_PYTHON=(py -3)
-elif _docx_py_ok python; then
-  DOCX_PYTHON=(python)
+else
+  for candidate in python3.12 python3.11 python3.10 python3 python py; do
+    if [[ "$candidate" == py ]]; then
+      _docx_py_ok py -3 && DOCX_PYTHON=(py -3) && break
+    elif command -v "$candidate" >/dev/null 2>&1 && _docx_py_ok "$candidate"; then
+      DOCX_PYTHON=("$candidate")
+      break
+    fi
+  done
 fi
 if [[ ${#DOCX_PYTHON[@]} -eq 0 ]]; then
-  echo "❌ 未找到可用的安装 Python（可设 ICODE_PYTHON_BIN 显式指定）" >&2
+  echo "❌ 未找到 Python 3.10 或更新版本（可设 ICODE_PYTHON_BIN 显式指定）" >&2
   exit 1
+fi
+# Pass a shell-resolvable path to sync and nested installers. Keep the Windows
+# py launcher as a launcher; child scripts apply the same py -3 priority.
+if [[ -z "${ICODE_PYTHON_BIN:-}" && "${DOCX_PYTHON[0]}" != "py" ]]; then
+  ICODE_PYTHON_BIN="$(command -v "${DOCX_PYTHON[0]}")"
+  if [[ -z "$ICODE_PYTHON_BIN" ]]; then
+    echo "❌ 无法解析所选 Python 解释器的命令路径" >&2
+    exit 1
+  fi
+  export ICODE_PYTHON_BIN
+  DOCX_PYTHON=("$ICODE_PYTHON_BIN")
 fi
 
 CLAUDE_ROOT="${CLAUDE_SKILLS_ROOT:-$HOME/.claude/skills}"
@@ -145,7 +164,7 @@ if [[ "$DRY_RUN" == false && "$SKIP_MCP" == false ]]; then
   fi
   # Validate the selected MCP and its host-side registration dependencies
   # before ICODE or shared skills are written.
-  bash "$SOURCE_MCP_INSTALLER" --check --client "$CLIENT" "${MCP_NAMES[@]}"
+  bash "$SOURCE_MCP_INSTALLER" --check --client "$CLIENT" ${MCP_NAMES[@]+"${MCP_NAMES[@]}"}
 fi
 
 # Plan against the old installation before synchronization replaces its code.
@@ -208,7 +227,8 @@ if [[ ! -f "$MCP_INSTALLER" || ! -r "$MCP_INSTALLER" ]]; then
   exit 1
 fi
 
-MCP_INSTALL_ARGS=(--client "$CLIENT" "${MCP_NAMES[@]}")
+# bash 3.2（macOS 自带）在 set -u 下展开空数组会报 unbound variable。
+MCP_INSTALL_ARGS=(--client "$CLIENT" ${MCP_NAMES[@]+"${MCP_NAMES[@]}"})
 [[ "$NO_DELETE" == false ]] || MCP_INSTALL_ARGS+=(--no-delete)
 bash "$MCP_INSTALLER" "${MCP_INSTALL_ARGS[@]}"
 MCP_FINISH=(finish --plan "$ICODE_MCP_RECONCILE_PLAN")
