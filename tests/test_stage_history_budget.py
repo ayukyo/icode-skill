@@ -126,13 +126,28 @@ class HistoryDiscoveryBudgetTests(unittest.TestCase):
                           ticket=self.ticket.with_name(".icode_output_2"))
         self.assertIsNone(self.stage.discover_stage_history(self.project))
 
-    def test_larger_budget_does_not_accept_damaged_ledger(self):
+    def test_larger_budget_does_not_accept_damaged_stage_ledger(self):
+        self.write_ticket(256)
+        path = self.ticket / self.api.METADATA_NAME
+        meta = json.loads(path.read_text(encoding="utf-8"))
+        meta["extensions"] = {"stage_binding": {"version": 1, "stage_id": "one"}}
+        path.write_text(json.dumps(meta), encoding="utf-8")
+        ledger = self.ticket / self.api.EVENTS_NAME
+        ledger.write_bytes(ledger.read_bytes().replace(b'"padding": "x',
+                                                       b'"padding": "y', 1))
+        with self.assertRaisesRegex(self.api.ControlError, "damaged"):
+            self.stage.discover_stage_history(self.project)
+
+    def test_ordinary_damaged_ledger_is_skipped_not_workspace_fatal(self):
         self.write_ticket(256)
         path = self.ticket / self.api.EVENTS_NAME
         path.write_bytes(path.read_bytes().replace(b'"padding": "x',
                                                    b'"padding": "y', 1))
-        with self.assertRaisesRegex(self.api.ControlError, "damaged"):
-            self.stage.discover_stage_history(self.project)
+        diagnostics = []
+        self.assertIsNone(self.stage.discover_stage_history(self.project, diagnostics=diagnostics))
+        self.assertEqual(len(diagnostics), 1)
+        self.assertEqual(diagnostics[0]["control_root"], str(self.ticket))
+        self.assertEqual(diagnostics[0]["reason"], "invalid_control_ledger")
 
     def test_single_file_cannot_exceed_configured_cap(self):
         self.write_ticket(256)

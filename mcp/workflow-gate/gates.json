@@ -1001,7 +1001,7 @@
     "source_sha256": {
       "references/adversarial.md": "166ebe194686f97ad0e02a925ffb5dfa7b39473ca1872f4aa5c700dc90a00e32",
       "references/anti_laziness.md": "80d9c7a1d7516458016aa4f4f0f412ce3ffc00713d69a82447677f3820da049f",
-      "references/control_plane.md": "d2d10a90a90b1ad143d1a706631614ccd801cbb89a75c3179f3b00679d24b915",
+      "references/control_plane.md": "bb66c6368fc448ab8be56855b99256e7a4a96e14cbbf143b34cce03a1293f4de",
       "references/dir_and_metadata.md": "50495c09066f7d83aed266648f636e1e3931d8dc72af7307e65b8ae1852304ff",
       "references/evidence_and_verification.md": "76f4cd9c5a6594fd90bdae7f86b551bb5dc6b5ac16ac3e70198faa66872b8b63",
       "references/execution_model.md": "ff226826e262f9deecbe7ae4d9a31511ba330703b5a6c404f1ef0b6a8715758b",
@@ -1012,7 +1012,7 @@
       "references/mcp_per_step.md": "ae744697bce73f67e1677f2528169bb69949248ad82884b7a92e34c6371e5d29",
       "references/media_routing.md": "1551c4148fec8eb22dc3362e25db5fa3c8fd43b924baf479b116b9b636368a4a",
       "references/project_intake.md": "ea69fd3ff91ec47fd5a097a490031967e180358bab699a355001fa1ee00a5ec9",
-      "references/serial_evidence_stages.md": "4bd51a7801cc41bf64347cc05f91d53c959e5625105a20780b792248caa9c395",
+      "references/serial_evidence_stages.md": "f3d81687c966697edf50f848f0a66ed26a778b5b17db9aba82c009bf70f71974",
       "references/skill_routing.md": "bcc1a99ee1326d828ec6ffc3a96755edac76c88525a351f9e759e41efc612fb7",
       "references/thinking_core.md": "bd3a51ecc57ff7d52379324f0747c216387d408ab969ec24956a4be8f8bf5f09",
       "references/thinking_detail.md": "c827c2c9b13272b62ae5a1c7cf2d3df45b9ca2c065c669d4b9c61f24bdc8c6cb",

@@ -190,6 +190,8 @@ Git checkout 和逐仓提交契约由 `steps/reopen.md` 先创建/校验；然�
 
 `tools/icode_control.py` 缺失、损坏或执行环境异常时，vNext 的状态、普通 metadata、事件、验证记录、关闭阶段和全局索引写入一律 **fail-closed**：停止变更，报告故障与修复入口。只读诊断可继续。禁止通过手工直写 metadata/index 绕过门禁；`control_plane_degraded=true` 仅作为历史遗留检测标记。
 
+控制账本不可读时先运行只读 `repair --dir <out_dir>`：它区分「需要升级控制面（引用定义在 `.ico_storage` 侧库中且摘要自洽）」「账本引用的定义缺失」「定义被篡改」，并给出下一步；该命令不写任何状态，可重复执行。确认工单不可恢复后，可用 `quarantine --dir <out_dir> --apply` 把目录移入同级 `.quarantine/` 并标记索引 `stale_reason=quarantined`（默认 dry-run，已隔离时幂等返回）。单个普通工单账本不可读不会冻结工作区：阶段发现记录 diagnostic 后继续；只有该工单带 `stage_program`/`stage_binding` 或 `stage_control` 事件时才按阶段证据 fail-closed。不要手工改写账本或删除工单来“修复”。
+
 ## 10. 子命令速查
 
 | 子命令 | 用途 | 关键参数 |
@@ -210,6 +212,8 @@ Git checkout 和逐仓提交契约由 `steps/reopen.md` 先创建/校验；然�
 | index-write | 索引单一 writer | `--ticket-dir` |
 | index-update | 更新索引独有字段 | `--ticket-id [--increment-hit] [--set-json]` |
 | migration | legacy→v3 迁移 | `--dir [--apply]` |
+| repair | 只读诊断账本并区分升级/缺定义/篡改 | `--dir` |
+| quarantine | 隔离不可读工单目录并标记索引 stale | `--dir [--apply] [--index]` |
 | record-verification | 原子记录验证 | `--dir --kind --outcome --evidence [--layer --consumer --scenario --baseline --profile --baseline-ref --metrics-json] [--evidence-bundle 或 --evidence-bundle-json]` |
 | build-start | 机器观察构建前目录/候选 | `--dir --build-dir --candidate-id --parameters-json --request-id` |
 | record-claim | 原子记录证据结论 | `--dir --kind --statement --source --boundary [--evidence ...]` |

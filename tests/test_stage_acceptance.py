@@ -535,6 +535,11 @@ class StageAcceptanceTests(unittest.TestCase):
         with self.assertRaisesRegex(self.ctl.ControlError, "mirrors disagree"):
             stage.discover_stage_history(self.project)
         path.write_bytes(original)
+        # A ledger that cannot be authenticated is fatal only when the ticket
+        # itself carries stage evidence. Enable a real program first: the
+        # coordinator metadata then holds stage_program, so the damage below
+        # must still fail the whole discovery closed.
+        self.enable()
         ledger = self.coord / self.ctl.EVENTS_NAME
         ledger.write_bytes(ledger.read_bytes().replace(b'"ticket_created"', b'"ticket_forged"', 1))
         with self.assertRaisesRegex(self.ctl.ControlError, "damaged"):

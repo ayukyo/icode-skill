@@ -3,6 +3,11 @@
 The locator is only a reference. Protected metadata, mirrored by metadata_updated
 events, is the authority. Read guards never acquire a second ticket lock. Writers
 take coordinator then child; no model, visual provider or device runs under locks.
+
+A ticket whose own ledger cannot be authenticated is not evidence about the
+project's stage history. Discovery records it and keeps scanning; only a ticket
+that carries stage evidence (protected metadata markers or a stage_control
+event) can make the whole scan fail closed.
 """
 import copy
 import contextlib
@@ -54,7 +59,24 @@ def locator_path(project):
     return Path(project) / ".icode_output" / ".stage_program" / "locator.json"
 
 
-def discover_stage_history(project, *, limits=None, tolerate=None):
+# Ledger-content failures describe one ticket's own control state. reject()
+# appends the candidate-storage detail to the stage message, so exact equality
+# against the bare wording never matched the most common damaged-ledger
+# signature. Match by prefix: these prefixes are the escape hatch's boundary.
+_UNPROVEN_PREFIXES = (
+    "stage: stage discovery control ledger hash/schema/identity is damaged",
+    "stage: stage discovery control ledger has no authenticated origin",
+    "stage: stage discovery metadata/protected writer ledger mirrors disagree",
+    "stage: stage discovery candidate storage JSON:",
+)
+
+
+def _unproven(exc):
+    """True for a ticket-local ledger-content failure, not a resource/path error."""
+    return any(str(exc).startswith(prefix) for prefix in _UNPROVEN_PREFIXES)
+
+
+def discover_stage_history(project, *, limits=None, tolerate=None, diagnostics=None):
     """Bounded control-file discovery after complete locator-directory loss.
 
     Only fixed ordinary/debug ticket directories are inspected. A metadata
@@ -62,9 +84,14 @@ def discover_stage_history(project, *, limits=None, tolerate=None):
     No Git query or historical raw evidence read is performed. Time is checked
     around local I/O; an OS filesystem call itself is not interruptible here.
 
-    ``tolerate`` names the one ordinary ticket whose own interrupted or damaged
-    control state is being handled by its business lane; it can never hold a
+    ``tolerate`` names the one ordinary ticket whose own interrupted transaction
+    or missing ledger is being handled by its business lane; it can never hold a
     stage marker, so its state proves nothing about stage history.
+
+    ``diagnostics`` is an optional list collecting one record for every ordinary
+    ticket that had to be skipped because its ledger could not be authenticated
+    and it carries no stage evidence. Callers surface these as warnings; the
+    skip never changes the discovery result for the other tickets.
     """
     api, project = ctl(), Path(project).resolve()
     tolerate = Path(tolerate).resolve() if tolerate is not None else None
@@ -77,16 +104,17 @@ def discover_stage_history(project, *, limits=None, tolerate=None):
     started = time.monotonic()
     counts = {"entries": 0, "files": 0, "bytes": 0, "events": 0}
     context = {"path": str(project / ".icode_output"), "control_root": None, "ticket_id": None}
-    def reject(message, reason="invalid_control_state", **details):
+    def reject(message, reason="invalid_control_state", *, action=None, hint=None, **details):
         diagnostic = {**context, "reason": reason, "message": message, **details}
         if reason == "discovery_budget_exhausted":
             diagnostic.update(counters=dict(counts), limits=dict(bounds))
-        action = "restore_stage_locator" if reason == "discovery_budget_exhausted" else \
-            "recover_pending_transaction" if reason == "pending_transaction" else \
-            "inspect_control_path" if reason == "unsafe_control_path" else "repair_control_ledger"
+        action = action or (
+            "restore_stage_locator" if reason == "discovery_budget_exhausted" else
+            "recover_pending_transaction" if reason == "pending_transaction" else
+            "inspect_control_path" if reason == "unsafe_control_path" else "repair")
         recovery = {"action": action, "path": context["path"],
-                    "message": "Restore the authenticated stage locator or repair this control state from trusted records, then retry; do not discard unverifiable history.",
-                    "read_only_actions": ["status", "trace", "check", "inspect"]}
+                    "message": hint or "Restore the authenticated stage locator or repair this control state from trusted records, then retry; do not discard unverifiable history.",
+                    "read_only_actions": ["status", "trace", "check", "inspect", "repair"]}
         fail(message, discovery=diagnostic, recovery=recovery)
     def check():
         if time.monotonic() - started > bounds["timeout_seconds"]:
@@ -188,14 +216,17 @@ def discover_stage_history(project, *, limits=None, tolerate=None):
                         context["path"] = str(events_path)
                         reject("stage discovery cannot authenticate metadata without its ledger", "missing_control_ledger")
                     continue  # Ordinary legacy tickets had no vNext ledger.
-                unproven = {
-                    "stage: stage discovery control ledger hash/schema/identity is damaged",
-                    "stage: stage discovery control ledger has no authenticated origin",
-                    "stage: stage discovery metadata/protected writer ledger mirrors disagree",
-                }
+                stage_control_seen, raw_events = False, []
                 try:
-                    raw_events = []
-                    for line_number, line in enumerate(read(events_path).splitlines(), 1):
+                    raw_bytes = read(events_path)
+                    # stage_control is a top-level event-payload key and never
+                    # moves into a manifest side store, so a byte search still
+                    # sees it when the logical event cannot be decoded. Any
+                    # occurrence (even null) keeps the ticket fail-closed.
+                    stage_control_seen = b'"stage_control"' in raw_bytes
+                    for line_number, line in enumerate(raw_bytes.splitlines(), 1):
+                        # Read-progress cursor, not "the faulting event": the
+                        # logical decode runs after the whole file is read.
                         context["line"] = line_number
                         if not line.strip():
                             continue
@@ -238,11 +269,31 @@ def discover_stage_history(project, *, limits=None, tolerate=None):
                     if event_issues(events, meta):
                         reject("stage discovery metadata/protected writer ledger mirrors disagree", "control_mirror_mismatch")
                 except api.ControlError as exc:
-                    # The tolerated ordinary ticket's ledger is the business
-                    # lane's contract, not stage evidence. Budget, timeout,
-                    # symlink and repeated-read failures stay fatal.
-                    if not tolerant or str(exc) not in unproven:
+                    # Budget, timeout, symlink and repeated-read failures are
+                    # resource/path errors and always stay fatal. Ledger-content
+                    # failures are ticket-local: they are not evidence about the
+                    # project's stage history unless this ticket itself carries
+                    # stage markers or a stage_control event.
+                    if not _unproven(exc):
                         raise
+                    failure = api.classify_control_failure(directory, exc, raw_events)
+                    if has_marker or stage_control_seen:
+                        diagnostic = exc.extra.setdefault("discovery", {})
+                        diagnostic.update(reason=failure["cause"], cause=failure["cause"], hint=failure["hint"])
+                        exc.extra.setdefault("recovery", {}).update(
+                            action=failure["action"], hint=failure["hint"])
+                        raise
+                    if diagnostics is not None:
+                        diagnostics.append({
+                            "ticket_id": context.get("ticket_id"),
+                            "control_root": str(directory),
+                            "path": context.get("path"),
+                            "reason": failure["cause"],
+                            "discovery_reason": (exc.extra.get("discovery") or {}).get("reason"),
+                            "message": str(exc),
+                            "action": failure["action"],
+                            "hint": failure["hint"],
+                        })
                     continue
                 stage_history = has_marker or any((event.get("payload") or {}).get("stage_control") is not None for event in events)
                 if stage_history:

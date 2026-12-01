@@ -28,6 +28,21 @@ class StorageStageTests(fixtures.StorageControlTests):
                 damaged_path.write_text(json.dumps({"storage_version": 99,
                     "kind": "metadata" if kind.startswith("metadata") else "event", "value": value}) + "\n", encoding="utf-8")
             before = {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in self.directory.iterdir() if p.is_file()}
+            if kind == "event_envelope":
+                # A future storage envelope is a reader/writer version mismatch,
+                # not workspace-wide stage evidence. The ordinary ticket is
+                # recorded and skipped; metadata damage still fails closed.
+                diagnostics = []
+                self.assertIsNone(self.api.stage_module().discover_stage_history(
+                    self.directory.parent.parent, diagnostics=diagnostics))
+                self.assertEqual(len(diagnostics), 1)
+                self.assertEqual(diagnostics[0]["discovery_reason"], "invalid_candidate_storage")
+                self.assertEqual(diagnostics[0]["reason"], "invalid_candidate_storage")
+                self.assertEqual(diagnostics[0]["path"], str(events_path))
+                self.assertEqual(diagnostics[0]["control_root"], str(self.directory))
+                self.assertEqual(diagnostics[0]["ticket_id"], metadata["ticket_id"])
+                self.assertEqual(before, {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in self.directory.iterdir() if p.is_file()})
+                continue
             with self.subTest(kind=kind), self.assertRaises(self.api.ControlError) as error:
                 self.api.stage_module().discover_stage_history(self.directory.parent.parent)
             diagnostic = error.exception.extra["discovery"]
@@ -65,7 +80,7 @@ class StorageStageTests(fixtures.StorageControlTests):
                 if name == case.ctl.EVENTS_NAME:
                     self.assertEqual(view["discovery"]["ticket_id"], expected_ticket)
                 self.assertIn(str(path), view["reasons"][0])
-                self.assertEqual(view["recovery"]["action"], "repair_control_ledger")
+                self.assertEqual(view["recovery"]["action"], "repair")
                 self.assertEqual(before, {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in case.project.rglob("*") if p.is_file()})
             path.write_bytes(original)
 
@@ -103,7 +118,7 @@ class StorageStageTests(fixtures.StorageControlTests):
                 self.api.stage_module().discover_stage_history(self.directory.parent.parent, tolerate=tolerated)
         self.assertEqual(before, {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in self.directory.iterdir() if p.is_file()})
 
-    def test_mixed_history_and_storage_errors_cannot_be_tolerated(self):
+    def test_ordinary_storage_damage_is_skipped_not_workspace_fatal(self):
         self.update()
         project = self.directory.parent.parent
         stage = self.api.stage_module()
@@ -114,6 +129,8 @@ class StorageStageTests(fixtures.StorageControlTests):
         self.assertIsNone(stage.discover_stage_history(project))
         side_files = {path: path.read_bytes() for path in
                       (self.directory / ".ico_storage" / "definitions").rglob("*.json")}
+        expected = {"missing": "definition_missing", "reserved": "invalid_candidate_storage",
+                    "corrupt": "definition_tampered"}
         for mode in ("missing", "unknown", "reserved", "corrupt", "pending"):
             metadata = (self.directory / self.api.METADATA_NAME).read_bytes()
             ledger_bytes = ledger.read_bytes()
@@ -131,10 +148,61 @@ class StorageStageTests(fixtures.StorageControlTests):
                     else: damaged["value"]["extensions"]["storage_fixture"]["manifest"]["$icode_manifest_ref"]["sha256"] = "f" * 64
                     (self.directory / self.api.METADATA_NAME).write_text(json.dumps(damaged), encoding="utf-8")
                 before = {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in self.directory.iterdir() if p.is_file()}
-                with self.assertRaises(self.api.ControlError): stage.discover_stage_history(project)
-                if mode != "pending":
+                if mode == "pending":
+                    # An interrupted transaction is transient; only the acting
+                    # ticket's own business lane may ignore it.
+                    with self.assertRaises(self.api.ControlError): stage.discover_stage_history(project)
+                    self.assertIsNone(stage.discover_stage_history(project, tolerate=self.directory))
+                elif mode == "unknown":
+                    # The metadata envelope itself is unreadable, so stage
+                    # markers cannot be ruled out: fail closed.
+                    with self.assertRaises(self.api.ControlError): stage.discover_stage_history(project)
                     with self.assertRaises(self.api.ControlError): stage.discover_stage_history(project, tolerate=self.directory)
+                else:
+                    diagnostics = []
+                    self.assertIsNone(stage.discover_stage_history(project, diagnostics=diagnostics))
+                    self.assertEqual(len(diagnostics), 1)
+                    self.assertEqual(diagnostics[0]["control_root"], str(self.directory))
+                    self.assertEqual(diagnostics[0]["reason"], expected[mode])
+                    self.assertIsNone(stage.discover_stage_history(project, tolerate=self.directory))
                 self.assertEqual(before, {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in self.directory.iterdir() if p.is_file()})
+            (self.directory / self.api.METADATA_NAME).write_bytes(metadata)
+            ledger.write_bytes(ledger_bytes)
+            for path, data in side_files.items():
+                path.write_bytes(data)
+            (self.directory / self.api.TXN_NAME).unlink(missing_ok=True)
+
+    def test_stage_marked_storage_damage_stays_fatal(self):
+        self.update()
+        project = self.directory.parent.parent
+        stage = self.api.stage_module()
+        ledger = self.directory / self.api.EVENTS_NAME
+        rows = [json.loads(line) for line in ledger.read_text(encoding="utf-8").splitlines()]
+        rows[0] = rows[0]["value"]
+        ledger.write_text("\n".join(json.dumps(row) for row in rows) + "\n", encoding="utf-8")
+        side_files = {path: path.read_bytes() for path in
+                      (self.directory / ".ico_storage" / "definitions").rglob("*.json")}
+        for mode in ("missing", "unknown", "reserved", "corrupt", "pending"):
+            metadata = (self.directory / self.api.METADATA_NAME).read_bytes()
+            ledger_bytes = ledger.read_bytes()
+            with self.subTest(mode=mode):
+                damaged = json.loads(metadata)
+                damaged["value"].setdefault("extensions", {})["stage_binding"] = {"version": 1, "stage_id": "one"}
+                if mode == "unknown":
+                    damaged["storage_version"] = 99
+                elif mode == "reserved":
+                    damaged["value"]["extensions"]["misplaced"] = {"$icode_manifest_ref": {}}
+                elif mode == "missing":
+                    damaged["value"]["extensions"]["storage_fixture"]["manifest"]["$icode_manifest_ref"]["sha256"] = "f" * 64
+                elif mode == "corrupt":
+                    sorted(side_files)[0].write_bytes(sorted(side_files)[0].read_bytes() + b" ")
+                (self.directory / self.api.METADATA_NAME).write_text(json.dumps(damaged), encoding="utf-8")
+                if mode == "pending":
+                    (self.directory / self.api.TXN_NAME).write_text("{}", encoding="utf-8")
+                with self.assertRaises(self.api.ControlError):
+                    stage.discover_stage_history(project, diagnostics=[])
+                with self.assertRaises(self.api.ControlError):
+                    stage.discover_stage_history(project, tolerate=self.directory, diagnostics=[])
             (self.directory / self.api.METADATA_NAME).write_bytes(metadata)
             ledger.write_bytes(ledger_bytes)
             for path, data in side_files.items():

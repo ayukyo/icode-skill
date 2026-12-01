@@ -1,9 +1,12 @@
 """Discovery authenticates stage history without validating unrelated old work."""
+import copy
 import importlib.util
 import json
 from pathlib import Path
 
 import pytest
+
+from test_candidate_storage import snapshot
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -76,6 +79,27 @@ def test_real_stage_history_with_metric_damage_still_blocks_after_locator_direct
         new_ticket(case)
 
 
+def test_other_ordinary_ticket_unreadable_ledger_does_not_block_projection(ordinary_project):
+    """A reader/writer version skew on a sibling is a warning, not stage_gate."""
+    case = ordinary_project
+    before = case.ctl.load_metadata(case.first)
+    after = copy.deepcopy(before)
+    after.setdefault("extensions", {})["storage_fixture"] = snapshot()
+    case.ctl.commit_metadata_and_event(
+        case.first, before, after, "metadata_updated", {"snapshot": snapshot()})
+    side = sorted((case.first / ".ico_storage" / "definitions").rglob("*.json"))
+    assert side, "fixture must produce content-addressed definitions"
+    side[0].write_bytes(side[0].read_bytes() + b" ")
+    files = {path: path.read_bytes() for path in case.project.rglob("*") if path.is_file()}
+
+    view = case.ctl.stage_projection(case.second)
+
+    assert view["state"] == "not_enabled"
+    assert view["blocked"] is False
+    assert view["available_actions"] == []
+    assert files == {path: path.read_bytes() for path in case.project.rglob("*") if path.is_file()}
+
+
 def test_other_ordinary_ticket_corrupt_ledger_reports_unknown_without_mutation(ordinary_project):
     case = ordinary_project
     legacy_inline_ticket(case, case.first)
@@ -95,7 +119,7 @@ def test_other_ordinary_ticket_corrupt_ledger_reports_unknown_without_mutation(o
     assert view['discovery']['control_root'] == str(case.first)
     assert view['discovery']['ticket_id'] == case.ctl.load_metadata(case.first)['ticket_id']
     assert view['discovery']['line'] == 2
-    assert view['recovery']['action'] == 'repair_control_ledger'
+    assert view['recovery']['action'] == 'repair'
     assert view['recovery']['path'] == str(path)
     for action in ('status', 'trace', 'check', 'inspect'):
         assert case.ctl.require_stage_action(case.second, action)['state'] == 'unknown'

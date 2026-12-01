@@ -23,6 +23,8 @@
   index-write     全局索引单一 writer（写前重读合并 → 整文件校验 → 原子写 → 写后唯一性验证）
   index-update    原子更新索引独有的命中/stale 字段
   migration       legacy → vNext 迁移（dry-run 三分类报告 / --apply 单工单幂等）
+  repair          只读诊断控制账本（升级/缺定义/篡改/迁移分类；不写状态）
+  quarantine      隔离不可读工单目录并标记索引 stale（默认 dry-run / --apply 幂等）
   record-verification  原子记录构建/实机验证与对应事件
   archive-manifest     生成/校验归档 hash 与 linter roundtrip
   close-phase     关闭分阶段状态（幂等重放 + 禁止跨阶段跳转 + closed 终态回放摘要）
@@ -322,7 +324,7 @@ def _load_raw_json(path, what, *, _observation=None):
         if control_source:
             syntax = exc if isinstance(exc, json.JSONDecodeError) else exc.__cause__
             control_source.update(reason="invalid_control_json" if isinstance(syntax, json.JSONDecodeError)
-                                  else "invalid_candidate_storage", recovery_action="repair_control_ledger")
+                                  else "invalid_candidate_storage", recovery_action="repair")
             if isinstance(syntax, json.JSONDecodeError):
                 control_source.update(line=syntax.lineno, column=syntax.colno)
         raise ControlError(f"{what} JSON 解析失败: {path}: {exc}", exit_code=1, path=str(path), **control_source) from exc
@@ -389,7 +391,7 @@ def _committed_ledger(out_dir, *, _observation=None):
         exc.extra.setdefault("control_path", exc.extra["path"])
         exc.extra.setdefault("control_root", str(path.parent))
         exc.extra.setdefault("reason", "invalid_candidate_storage")
-        exc.extra.setdefault("recovery_action", "repair_control_ledger")
+        exc.extra.setdefault("recovery_action", "repair")
         raise
 
 
@@ -413,11 +415,11 @@ def load_json(path, what, *, _observation=None):
     except storage_module().StorageError as exc:
         raise ControlError("candidate storage document: " + str(exc), gate_id="candidate_storage",
                            path=str(path), control_path=str(path), control_root=str(path.parent),
-                           reason="invalid_candidate_storage", recovery_action="repair_control_ledger") from exc
+                           reason="invalid_candidate_storage", recovery_action="repair") from exc
     if path.name == METADATA_NAME and ledger.events and value.get("ticket_id") != ledger.events[0]["ticket_id"]:
         raise ControlError("candidate storage metadata/ledger ticket mismatch", gate_id="candidate_storage",
                            path=str(path), control_path=str(path), control_root=str(path.parent),
-                           reason="invalid_candidate_storage", recovery_action="repair_control_ledger")
+                           reason="invalid_candidate_storage", recovery_action="repair")
     return value
 
 
@@ -589,6 +591,90 @@ class FileDefinitionStore:
             atomic_write_bytes(path, rows_json)
         except OSError as exc:
             raise storage_module().StorageError("manifest definition write failed: " + str(exc)) from exc
+
+
+MANIFEST_REFERENCE = "$icode_manifest_ref"
+
+
+def control_plane_version():
+    """Best-effort version string of this skill checkout (diagnostics only)."""
+    try:
+        text = (SKILL_ROOT / "SKILL.md").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    match = re.search(r"^\*\*版本\*\*:\s*v?([0-9][0-9A-Za-z.\-]*)", text, re.MULTILINE)
+    return match.group(1) if match else None
+
+
+def manifest_references(value, found=None):
+    """Collect content-addressed manifest references from raw control JSON."""
+    found = [] if found is None else found
+    if isinstance(value, dict):
+        ref = value.get(MANIFEST_REFERENCE)
+        if set(value) == {MANIFEST_REFERENCE} and isinstance(ref, dict):
+            kind, sha = ref.get("kind"), ref.get("sha256")
+            if kind in ("file_manifest", "index_manifest") and isinstance(sha, str):
+                found.append((kind, sha))
+            return found
+        for item in value.values():
+            manifest_references(item, found)
+    elif isinstance(value, list):
+        for item in value:
+            manifest_references(item, found)
+    return found
+
+
+def definition_status(directory, kind, sha):
+    """Read-only side-store probe: present / missing / corrupt / unreadable."""
+    try:
+        data = FileDefinitionStore(directory).load(kind, sha)
+    except storage_module().StorageError as exc:
+        return "corrupt" if "corrupt manifest definition" in str(exc) else "unreadable"
+    return "missing" if data is None else "present"
+
+
+def classify_control_failure(directory, exc, raw_records=()):
+    """Classify a control-read failure without writing anything.
+
+    Distinguishes the three causes the field report requires:
+    ``definition_store_unsupported`` (the referenced definition exists in the
+    content-addressed side store, so the reader/writer versions differ),
+    ``definition_missing`` (the ledger references a definition that is not on
+    disk) and ``definition_tampered`` (the side file fails its digest check).
+    Everything else stays a generic ``invalid_control_ledger``.
+    """
+    directory = Path(directory)
+    text = str(exc)
+    extra = getattr(exc, "extra", None) or {}
+    reason = (extra.get("discovery") or {}).get("reason") or extra.get("reason")
+    repair = f'python3 tools/icode_control.py repair --dir "{directory}"'
+    if "corrupt manifest definition" in text:
+        return {"cause": "definition_tampered", "action": "quarantine",
+                "hint": f"{repair} 只读确认；确认不可恢复后用 quarantine --dir \"{directory}\" --apply 隔离该工单。"}
+    match = re.search(r"missing or forward manifest reference:\s*([0-9a-f]{64})", text)
+    if match:
+        sha = match.group(1)
+        kinds = sorted({kind for kind, digest in manifest_references(list(raw_records)) if digest == sha}) \
+            or ["file_manifest", "index_manifest"]
+        statuses = {definition_status(directory, kind, sha) for kind in kinds}
+        if "corrupt" in statuses:
+            return {"cause": "definition_tampered", "action": "quarantine",
+                    "hint": f"{repair} 只读确认；确认不可恢复后用 quarantine --dir \"{directory}\" --apply 隔离该工单。"}
+        if "present" in statuses:
+            version = control_plane_version()
+            return {"cause": "definition_store_unsupported", "action": "upgrade_control_plane",
+                    "hint": "该账本引用的 manifest 定义就在本工单的 .ico_storage 侧库中且摘要自洽；"
+                            f"当前控制面（{version or 'unknown'}）无法解析该特性。"
+                            "升级控制面到支持 content-addressed manifest side store 的版本后重试，"
+                            "不要修改账本或补写定义。"}
+        if statuses & {"missing", "unreadable"}:
+            return {"cause": "definition_missing", "action": "repair",
+                    "hint": "账本引用的 manifest 定义在侧库中缺失或不可读；先运行 repair 只读确认，"
+                            "再从归档/备份恢复 .ico_storage，不要手工改写账本。"}
+    cause = reason if reason in {"invalid_candidate_storage", "invalid_control_ledger",
+                                 "control_mirror_mismatch"} else "invalid_control_ledger"
+    return {"cause": cause, "action": "repair",
+            "hint": f"{repair} 获取只读诊断；不要手工改写账本。"}
 
 
 def atomic_append_line(path, line):
@@ -1419,7 +1505,7 @@ def _read_raw_events(out_dir, *, _observation=None):
                 except (json.JSONDecodeError, ValueError) as exc:
                     syntax = exc if isinstance(exc, json.JSONDecodeError) else exc.__cause__
                     details = {"path": str(path), "control_path": str(path), "control_root": str(path.parent),
-                               "line": lineno, "recovery_action": "repair_control_ledger",
+                               "line": lineno, "recovery_action": "repair",
                                "reason": "invalid_control_json" if isinstance(syntax, json.JSONDecodeError)
                                          else "invalid_candidate_storage"}
                     if isinstance(syntax, json.JSONDecodeError):
@@ -4334,7 +4420,7 @@ def _read_json_argument(inline, file_path, label):
     return strict_json_loads(inline) if inline else {}
 
 
-def _cmd_create_plain(args):
+def _cmd_create_plain(args, *, warnings=None):
     _resolve_requirement_arg(args)
     out_dir = Path(args.dir).resolve()
     workspace, path_is_debug = classify_ticket_dir(out_dir)
@@ -4488,10 +4574,12 @@ def _cmd_create_plain(args):
             comparable_meta = dict(meta)
             comparable_meta["created_at"] = current.get("created_at")
             if prior and comparable_birth_metadata(current, comparable_meta) == comparable_meta:
-                print(json.dumps({"ok": True, "already_applied": True,
-                                  "ticket_id": args.ticket_id,
-                                  "event_id": prior["event_id"], "out_dir": str(out_dir)},
-                                 ensure_ascii=False, indent=2))
+                result = {"ok": True, "already_applied": True,
+                          "ticket_id": args.ticket_id,
+                          "event_id": prior["event_id"], "out_dir": str(out_dir)}
+                if warnings:
+                    result["warnings"] = warnings
+                print(json.dumps(result, ensure_ascii=False, indent=2))
                 return 0
             raise ControlError(
                 f"目标目录已有 metadata，拒绝覆盖创建: {meta_path}",
@@ -4508,9 +4596,12 @@ def _cmd_create_plain(args):
         event = commit_metadata_and_event(
             out_dir, None, meta, "ticket_created", payload,
             request_id=args.request_id)
-    print(json.dumps({"ok": True, "ticket_id": args.ticket_id,
-                      "status": status, "event_id": event["event_id"],
-                      "out_dir": str(out_dir)}, ensure_ascii=False, indent=2))
+    result = {"ok": True, "ticket_id": args.ticket_id,
+              "status": status, "event_id": event["event_id"],
+              "out_dir": str(out_dir)}
+    if warnings:
+        result["warnings"] = warnings
+    print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0
 
 
@@ -4529,13 +4620,19 @@ def cmd_create(args):
     out_dir = Path(args.dir).resolve()
     workspace, _debug = classify_ticket_dir(out_dir)
     locator = stage_module().locator_path(workspace)
-    if args.birth == "lite" and (locator.parent.exists() or stage_module().discover_stage_history(workspace) is not None):
+    warnings = getattr(args, "_create_warnings", None)
+    if warnings is None:
+        warnings = []
+    history = None
+    if not locator.parent.exists():
+        history = stage_module().discover_stage_history(workspace, diagnostics=warnings)
+    if args.birth == "lite" and (locator.parent.exists() or history is not None):
         raise ControlError("lite 首版不支持已启用阶段计划的工程，请使用既有阶段流程", gate_id="lite_stage_unsupported")
     if not locator.parent.exists():
-        if stage_module().discover_stage_history(workspace) is not None:
+        if history is not None:
             raise ControlError("stage: project locator directory missing; recover it with stage register on the authenticated coordinator",
                                gate_id="stage_gate")
-        return _cmd_create_plain(args)
+        return _cmd_create_plain(args, warnings=warnings)
     if not locator.is_file():
         raise ControlError("stage: enabled project locator missing; refusing ordinary birth", gate_id="stage_gate")
     ref = load_json(locator, "stage locator")
@@ -4687,6 +4784,16 @@ def cmd_create_next(args):
                 match = re.fullmatch(r"\.icode_output_([0-9]+)", item.name)
                 if match and item.is_dir():
                     numbers.append(int(match.group(1)))
+            # A quarantined (or otherwise moved) ticket keeps its stale index
+            # entry, which still owns that exact out_dir; reuse would make the
+            # following index-write fail with out_dir_ownership. Reserve every
+            # vNext number this workspace has ever indexed.
+            for item in index.get("tickets", []):
+                path = canonical_index_entry_path(item)
+                if path is not None and path.parent == output_root:
+                    match = re.fullmatch(r"\.icode_output_([0-9]+)", path.name)
+                    if match:
+                        numbers.append(int(match.group(1)))
             number = max(numbers, default=0) + 1
             out_dir = output_root / f".icode_output_{number}"
             ticket_id = f"{workspace.name}-{number}"
@@ -4700,24 +4807,29 @@ def cmd_create_next(args):
                 "requirement_summary": requirement[:100],
                 "extensions": {"ui": {"draft_request_id": args.request_id}},
             }
+            create_warnings = []
             with contextlib.redirect_stdout(io.StringIO()):
                 cmd_create(argparse.Namespace(
                     dir=str(out_dir), ticket_id=ticket_id,
                     requirement=requirement, birth="plan",
                     metadata_json=json.dumps(seed, ensure_ascii=False),
-                    request_id=f"{args.request_id}:birth"))
+                    request_id=f"{args.request_id}:birth",
+                    _create_warnings=create_warnings))
                 cmd_index_write(argparse.Namespace(
                     ticket_dir=str(out_dir), index=str(index_path),
                     _index_lock_held=True))
             current = load_metadata(out_dir)
-            print(json.dumps({
+            result = {
                 "ok": True,
                 "already_applied": False,
                 "ticket_id": ticket_id,
                 "status": current.get("status"),
                 "indexed": current.get("indexed") is True,
                 "out_dir": str(out_dir),
-            }, ensure_ascii=False, indent=2))
+            }
+            if create_warnings:
+                result["warnings"] = create_warnings
+            print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0
 
 
@@ -8772,6 +8884,160 @@ def cmd_migration(args):
     return 0
 
 
+def _ticket_id_readonly(directory):
+    """Read the ticket id from metadata without authenticating the ledger."""
+    path = Path(directory) / METADATA_NAME
+    try:
+        raw = _load_raw_json(path, "metadata")
+    except (ControlError, OSError):
+        return None
+    value = raw.get("value") if storage_module().is_envelope(raw) else raw
+    return value.get("ticket_id") if isinstance(value, dict) else None
+
+
+def _read_index_readonly(index_path):
+    if not Path(index_path).is_file():
+        return None
+    try:
+        return load_json(index_path, "全局索引")
+    except (ControlError, OSError):
+        return {}
+
+
+def _index_entry(index, *, ticket_id=None, out_dir=None):
+    for item in (index or {}).get("tickets") or []:
+        if not isinstance(item, dict):
+            continue
+        if ticket_id and item.get("ticket_id") == ticket_id:
+            return item
+        if out_dir is not None and canonical_index_entry_path(item) == out_dir:
+            return item
+    return None
+
+
+def cmd_repair(args):
+    """只读诊断控制根：给出可执行的下一步，不写入任何状态（幂等）。"""
+    out_dir = Path(args.dir).resolve()
+    if not out_dir.is_dir():
+        raise ControlError(f"工单目录不存在: {out_dir}", exit_code=2, gate_id="repair_target")
+    meta_path, events_path = out_dir / METADATA_NAME, out_dir / EVENTS_NAME
+    if not meta_path.is_file() and not events_path.is_file():
+        raise ControlError(f"目录不是工单控制根（缺 metadata/事件日志）: {out_dir}",
+                           exit_code=2, gate_id="repair_target")
+    report = {"ok": True, "dir": str(out_dir), "read_only": True}
+    raw_records = []
+    if events_path.is_file():
+        try:
+            raw_records, _ = _read_raw_events(out_dir)
+        except (ControlError, OSError) as exc:
+            failure = classify_control_failure(out_dir, exc, raw_records)
+            report.update(ok=False, verdict=failure["cause"], action=failure["action"],
+                          hint=failure["hint"], error=str(exc))
+            print(json.dumps(report, ensure_ascii=False, indent=2))
+            return 1
+        refs = set(manifest_references(raw_records))
+        side = {"referenced_definitions": len(refs)}
+        for kind, sha in refs:
+            status = definition_status(out_dir, kind, sha)
+            side[status] = side.get(status, 0) + 1
+        report["side_store"] = side
+    try:
+        meta = load_metadata(out_dir)
+        events, issues = verify_event_chain(out_dir, meta)
+    except (ControlError, OSError) as exc:
+        failure = classify_control_failure(out_dir, exc, raw_records)
+        report.update(ok=False, verdict=failure["cause"], action=failure["action"],
+                      hint=failure["hint"], error=str(exc))
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        return 1
+    extensions = meta.get("extensions") if isinstance(meta.get("extensions"), dict) else {}
+    report.update(ticket_id=meta.get("ticket_id"), events=len(events),
+                  stage_program=extensions.get("stage_program") is not None,
+                  stage_binding=extensions.get("stage_binding") is not None)
+    if not events_path.is_file() and (is_vnext(meta) or report["stage_program"] or report["stage_binding"]):
+        report.update(ok=False, verdict="missing_control_ledger", action="repair",
+                      hint="vNext/阶段工单缺事件账本，无法认证；先找回账本或归档，不要手工补写。")
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        return 1
+    if issues:
+        report.update(ok=False, verdict="invalid_control_ledger", action="repair",
+                      violations=issues[:20],
+                      hint="事件链/语义校验未通过；按 violations 定位，不要手工改写账本。")
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        return 1
+    report.update(verdict="ok", action="none", hint="控制账本可完整读取，无需处置。")
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    return 0
+
+
+def cmd_quarantine(args):
+    """隔离不可读工单目录；默认 dry-run，--apply 才移动并标记索引 stale。"""
+    requested = Path(args.dir).expanduser().resolve()
+    if requested.parent.name == ".quarantine":
+        raise ControlError(f"目标已在隔离目录内: {requested}", exit_code=2,
+                           gate_id="quarantine_target")
+    destination = requested.parent / ".quarantine" / requested.name
+    index_path = Path(args.index).expanduser() if args.index else INDEX_PATH
+    report = {"ok": True, "dir": str(requested), "quarantine_dir": str(destination),
+              "applied": False}
+    if not requested.exists():
+        if not destination.is_dir():
+            raise ControlError(f"工单目录不存在，且找不到隔离副本: {requested}", exit_code=2,
+                               gate_id="quarantine_target")
+        report["already_quarantined"] = True
+    else:
+        if requested.is_symlink() or not requested.is_dir():
+            raise ControlError(f"只接受普通工单目录: {requested}", exit_code=2,
+                               gate_id="quarantine_target")
+        if not (requested / METADATA_NAME).is_file() and not (requested / EVENTS_NAME).is_file():
+            raise ControlError(f"目录不是工单控制根（缺 metadata/事件日志）: {requested}",
+                               exit_code=2, gate_id="quarantine_target")
+        if destination.exists():
+            raise ControlError(f"隔离目标已存在，拒绝覆盖: {destination}", exit_code=1,
+                               gate_id="quarantine_conflict")
+        report["already_quarantined"] = False
+    directory = destination if report["already_quarantined"] else requested
+    ticket_id = _ticket_id_readonly(directory)
+    report["ticket_id"] = ticket_id
+    index = _read_index_readonly(index_path)
+    entry = _index_entry(index, ticket_id=ticket_id, out_dir=requested)
+    report["index"] = {"path": str(index_path), "entry_found": entry is not None,
+                       "updated": False}
+    stale = {"stale": True, "stale_reason": "quarantined"}
+    if not args.apply:
+        report["mode"] = "dry_run"
+        report["planned"] = {"move": not report["already_quarantined"],
+                             "index_set": stale if entry is not None else None}
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        return 0
+    if not report["already_quarantined"]:
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            requested.rename(destination)
+        except OSError as exc:
+            raise ControlError(f"隔离移动失败: {exc}", exit_code=1,
+                               gate_id="quarantine_move") from exc
+        report["applied"] = True
+    if entry is not None:
+        target_id = entry.get("ticket_id") or ticket_id
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                cmd_index_update(argparse.Namespace(
+                    ticket_id=target_id,
+                    set_json=json.dumps(stale, ensure_ascii=False),
+                    increment_hit=False, index=str(index_path)))
+        except ControlError as exc:
+            report["index"]["error"] = str(exc)
+            report["warnings"] = ["目录已隔离，但索引 stale 标记失败；索引可由 index-write 重建。"]
+        else:
+            report["index"].update(updated=True, **stale)
+    else:
+        report["index"]["reason"] = "not_indexed" if index is not None else "index_missing"
+    report["mode"] = "applied"
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    return 0
+
+
 def cmd_reopen(args):
     """在永久归档控制根上解冻 closed 工单，保留原事件链和 ticket_id。"""
     out_dir = Path(args.dir).resolve()
@@ -11011,6 +11277,16 @@ def build_parser():
     p.add_argument("--dir", required=True)
     p.add_argument("--apply", action="store_true")
     p.set_defaults(func=cmd_migration)
+
+    p = sub.add_parser("repair", help="只读诊断控制账本；区分升级/缺定义/篡改/迁移")
+    p.add_argument("--dir", required=True)
+    p.set_defaults(func=cmd_repair)
+
+    p = sub.add_parser("quarantine", help="隔离不可读工单目录并标记索引 stale（默认 dry-run）")
+    p.add_argument("--dir", required=True)
+    p.add_argument("--apply", action="store_true")
+    p.add_argument("--index", help="索引路径覆盖（测试用）")
+    p.set_defaults(func=cmd_quarantine)
 
     p = sub.add_parser("build-start", help="构建前真实观察目录与候选；不执行、不清空构建目录")
     p.add_argument("--dir", required=True)
