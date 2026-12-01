@@ -43,6 +43,9 @@ class ReleaseAssetsTests(unittest.TestCase):
         for line in (self.output / "SHA256SUMS").read_text(encoding="utf-8").splitlines():
             digest, name = line.split("  ", 1)
             self.assertEqual(hashlib.sha256((self.output / name).read_bytes()).hexdigest(), digest)
+        # POSIX sha256sum --check must be able to read every listed name.
+        self.assertNotIn(b"\r", (self.output / "SHA256SUMS").read_bytes())
+        self.assertNotIn(b"\r", (self.output / "release-assets.json").read_bytes())
         self.assertEqual(len(list(self.output.iterdir())), 12)
         with zipfile.ZipFile(self.output / "icode-v2.32.0-core.zip") as core:
             self.assertTrue(core.read("icode/SKILL.md").startswith(b"---\n"))
@@ -53,8 +56,9 @@ class ReleaseAssetsTests(unittest.TestCase):
                 self.assertEqual(path.stat().st_size, component["size"])
                 self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), component["sha256"])
                 self.assertTrue(component["url"].endswith("/v2.32.0/" + path.name))
-        legacy = (self.output / "icode-v2.32.0.tar.gz.sha256").read_text(encoding="utf-8")
-        self.assertIn("  icode-v2.32.0.tar.gz\n", legacy)
+        legacy = (self.output / "icode-v2.32.0.tar.gz.sha256").read_bytes()
+        self.assertNotIn(b"\r", legacy)
+        self.assertIn(b"  icode-v2.32.0.tar.gz\n", legacy)
 
     def test_skillhub_archive_preserves_resources_license_and_pinned_components(self):
         template = '{"project_id":"example"}\n'

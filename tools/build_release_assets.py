@@ -159,12 +159,14 @@ def build_assets(source, output):
                                                     ("skillhub", skillhub_report))},
                   "validation": "offline_payload_integrity", "published": False}
         tarball = assets / f"icode-v{version}.tar.gz"
+        # Checksum files are consumed by POSIX sha256sum; Windows' text mode
+        # default would write CRLF and make every listed name unreadable.
         (assets / (tarball.name + ".sha256")).write_text(
-            f"{digest(tarball)}  {tarball.name}\n", encoding="utf-8")
+            f"{digest(tarball)}  {tarball.name}\n", encoding="utf-8", newline="\n")
         (assets / "release-assets.json").write_text(
-            json.dumps(record, ensure_ascii=True, indent=2) + "\n", encoding="utf-8")
+            json.dumps(record, ensure_ascii=True, indent=2) + "\n", encoding="utf-8", newline="\n")
         sums = [f"{digest(path)}  {path.name}\n" for path in files(assets)]
-        (assets / "SHA256SUMS").write_text("".join(sums), encoding="utf-8")
+        (assets / "SHA256SUMS").write_text("".join(sums), encoding="utf-8", newline="\n")
         # Validate the entire batch before reserving any public output path.
         output.mkdir()
         for path in files(assets):
