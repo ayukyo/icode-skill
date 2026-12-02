@@ -12,6 +12,8 @@
 
 工单出生后运行 `python3 tools/icode_control.py lite-preflight --dir <out>`。该命令只检测可信适配器，`host_attestation=unavailable` 时报告原因并返回 `delivery_ceiling=verification_pending`，规划和实施可以继续。宿主子代理的实际启动能力单独核对。
 
+当前发行版不提供可信宿主适配器的实现或安装命令；普通安装未另行部署适配器时，交付上限为 `verification_pending`。`verified` 还需要由宿主管理方部署可信适配器并满足全部审核与验证门禁，详见 [独立审核规则](../references/lite_review.md)。
+
 首版不支持已启用阶段计划的工程：出生、步骤动作及事件写入均明确拒绝，继续使用既有阶段流程。不能将 lite 实施映射成中性 review 来绕过阶段授权。
 
 新建按 max(N)+1 分配空目录，第一项写入为：

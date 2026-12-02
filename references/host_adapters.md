@@ -13,6 +13,8 @@
 | 邮件/线程/附件 | 显式网页邮件链接优先已登录浏览器；导出件走离线 intake；无人值守才用邮箱观察器 | 显式网页邮件链接优先当前已登录浏览器；导出件走离线 intake；无人值守才用邮箱观察器 | 同左（导出件走 `tools/email_intake.py` 离线 intake） | 同左（导出件走 `tools/email_intake.py` 离线 intake） | 请求限定范围的 `.eml`/`.msg` 导出；保持线程和附件缺口 |
 | 文件修改 | 宿主提供的精确编辑工具 | `apply_patch` | `write_to_file` / `replace_in_file` | 以当前会话实际暴露的写入/编辑工具为准；禁止不安全整文件覆盖 | 停止修改，不用不安全覆盖命令替代 |
 
+Claude Code 中若 Agent 未直接出现在当前工具目录，先使用会话实际提供的工具发现接口查找 Agent；接口存在且支持精确选择时可尝试 `select:Agent`。是否可发现、可调用以及上层是否授权分别记录；发现无结果不等于未安装，也不得绕过授权。
+
 ## 自然语言入口适配
 
 三个宿主共用 `SKILL.md` 的发现描述和 [natural_language_entry.md](natural_language_entry.md) 的意图路由。用户点名 ICODE 后由当前主会话模型理解目标、限制和工单上下文；不要求 Hook、新增 MCP 或额外模型 API。已有命令仍有效，CodeBuddy 的自定义命令桥同时接受 `/icode <自然语言>`，不另设一份路由规则。
