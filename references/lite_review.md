@@ -12,6 +12,7 @@ Lite 复用 [宿主适配](host_adapters.md) 和 [子代理等待契约](subagen
 
 - **绑定层**：`--host-receipt` 必须回传与本次登记绑定、含 `host_receipt_challenge`（`lite-review` 返回在 `review_input.host_receipt_challenge`）的宿主启动/返回回执，控制面校验 `challenge`/`spawn_id`/`host_session_id` 一致且 challenge 未复用。
 - **来源层（可信交付）**：宿主部署 `<账户真实主目录>/.icode/host_adapter.json`，内容为 `{"command":"<绝对路径>","sha256":"<适配器摘要>"}`。macOS/Linux 从账户数据库查主目录，Windows 用 Known Folder API。控制面核验配置、适配器和所在目录的权限，拒绝环境变量或调用参数指定的配置。进入 Code 时冻结适配器摘要，签收时比对两次；仅执行校验过的私有暂存副本。适配器入口须自包含，使用宿主 API 或明确的资源路径；暂存目录只含该入口。Python 入口使用控制面的已验证解释器，原生 Windows 也支持 EXE。
+- **部署前提**：当前发行版不包含适配器实现或安装命令。普通安装未由宿主管理方另行部署可信适配器时，Lite 的交付上限为 `verification_pending`；真实独立审核和其他验证门禁仍须完成。配置、适配器及其信任根应由宿主管理方维护，实施会话不得创建或修改它们；同账户写权限本身无法由控制面区分实施会话和宿主管理方，须由宿主权限或隔离机制落实该边界。
 - **宿主确认**：适配器从 stdin 接收 `challenge`、`spawn_id`、`host_session_id`、`report_sha256`（提交原文）和 `stored_report_sha256`（存档报告）。它须查询真实宿主后返回 `launched: true` 并回显以上五项。适配器已在 Code 冻结却后来被替换、超时或拒绝确认时，拒绝签收；需要降级继续时先受控返回 Code，重新记录适配器状态。
 - **适配器不可用**：`lite-preflight` 返回 `delivery_ceiling=verification_pending` 与原因。进入 Code 后把事实记入工单，实际原生子代理的报告仍须完成绑定校验和签收。采用的报告以 `outcome=degraded` 登记，交付上限为 `verification_pending`。恢复可信适配器后，受控重新进入 Code、复核本地证据并取得新审核。
 
