@@ -79,7 +79,7 @@ class AdapterTests(unittest.TestCase):
             npm_cli.parent.mkdir(parents=True)
             npm_cli.write_text("// npm", encoding="utf-8")
             command = self.adapter.npm_command(str(node), windows=True)
-            self.assertEqual(command, [str(node.resolve()), str(npm_cli)])
+            self.assertEqual(command, [str(node.resolve()), str(npm_cli.resolve())])
 
     def test_npm_command_windows_cmd_fallback(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -92,7 +92,7 @@ class AdapterTests(unittest.TestCase):
             self.assertIsNotNone(command)
             self.assertEqual(command[0], os.environ.get("COMSPEC") or "cmd.exe")
             self.assertEqual(command[1], "/c")
-            self.assertEqual(command[2], str(npm_cmd))
+            self.assertEqual(command[2], str(npm_cmd.resolve()))
 
     def test_npm_command_posix_wrapper(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -102,7 +102,7 @@ class AdapterTests(unittest.TestCase):
             npm = root / "npm"
             npm.write_text("#!/bin/sh\n", encoding="utf-8")
             command = self.adapter.npm_command(str(node), windows=False)
-            self.assertEqual(command, [str(npm)])
+            self.assertEqual(command, [str(npm.resolve())])
 
     def test_npm_command_without_node(self):
         self.assertIsNone(self.adapter.npm_command(None))
