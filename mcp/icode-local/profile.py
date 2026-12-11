@@ -57,8 +57,12 @@ def _entry_source_dir(node: dict) -> Path:
     proxies = [_path(value, base=base) for value in args
                if isinstance(value, str) and Path(value).name == 'server.mjs']
     if len(proxies) == 1:
+        # The shared proxy lives under mcp/_lib/node-proxy; the target is the
+        # entry cwd.  Legacy per-target proxies (node/src/server.mjs) fall back
+        # to the proxy path itself.
+        if base is not None:
+            return base
         try:
-            # <target>/node/src/server.mjs -> <target>
             return proxies[0].parents[2]
         except IndexError:
             raise RuntimeError('node proxy path is too shallow') from None
@@ -88,10 +92,13 @@ def _entry_config(node: dict, env_name: str) -> Path | None:
                    if isinstance(value, str) and Path(value).name == 'server.mjs']
         if len(proxies) != 1:
             raise RuntimeError('legacy entry has no unambiguous server path')
-        try:
-            default = proxies[0].parents[2] / 'config.json'
-        except IndexError:
-            raise RuntimeError('node proxy path is too shallow') from None
+        if base is not None:
+            default = base / 'config.json'
+        else:
+            try:
+                default = proxies[0].parents[2] / 'config.json'
+            except IndexError:
+                raise RuntimeError('node proxy path is too shallow') from None
     return _validated_config(default) if default.exists() else None
 
 
@@ -199,10 +206,13 @@ def prepare_profile(target: Path, hosts: list[str]) -> dict:
             if len(scripts) == 1:
                 source_dir = scripts[0].parent
             elif len(proxies) == 1:
-                try:
-                    source_dir = proxies[0].parents[2]
-                except IndexError:
-                    raise RuntimeError('node proxy path is too shallow') from None
+                if base is not None:
+                    source_dir = base
+                else:
+                    try:
+                        source_dir = proxies[0].parents[2]
+                    except IndexError:
+                        raise RuntimeError('node proxy path is too shallow') from None
             else:
                 raise RuntimeError('existing local entry has no unambiguous source directory')
             policy_dir = source_dir.parent / 'icode-mcp-policy'

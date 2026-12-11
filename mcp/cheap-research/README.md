@@ -45,6 +45,13 @@ vim ~/.claude/skills/icode/mcp/cheap-research/config.json
 
 ---
 
+## 传输适配器（回环被拦）
+
+安装器默认注册 FastMCP。若本机回环被 VPN/TUN/终端安全软件拦截，且 Node ≥18 + npm 可用，安装器自动改用共享 Node proxy（`mcp/_lib/node-proxy`）：生成 `tools_schema.json`，注册 node 入口，`tools/call` 转发给 `mcp/_lib/fastmcp_worker.py`。可用 `ICODE_MCP_ADAPTER=fastmcp|node|auto` 覆盖。
+
+- 本地确定性工具（`describe_capabilities`、`scan_patterns`、`trace_refs`、`validate_migration_ops`、`parse_project_id`、`scan_modules`）可直接使用。
+- 需要 `await` 的 LLM/fetch 工具在未配置 provider 时仍返回配置错误；provider 已配置且确实需要事件循环时返回 `requires_event_loop`，不会挂起。回环恢复后可切回 FastMCP。
+
 ## 怎么知道该填什么？
 
 任何提供 OpenAI Chat Completions 兼容接口的平台都能用。常见例（非推荐）：

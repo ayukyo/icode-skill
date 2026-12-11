@@ -8,6 +8,7 @@ import {
   WorkerClient,
   errorResult,
   loadSchema,
+  schemaCommand,
   toolCallResult,
   toolDescriptors,
   validateSchema,
@@ -47,11 +48,12 @@ test("loadSchema reads a JSON file", async () => {
   }
 });
 
-test("validateSchema accepts the generated contract", () => {
+test("validateSchema accepts any named server contract", () => {
   assert.equal(validateSchema(SCHEMA).length, 1);
+  assert.equal(validateSchema({ ...SCHEMA, server: "cheap-research" }).length, 1);
   assert.throws(() => validateSchema({ ...SCHEMA, contract_version: 2 }),
     /contract_version/);
-  assert.throws(() => validateSchema({ ...SCHEMA, server: "other" }), /server/);
+  assert.throws(() => validateSchema({ ...SCHEMA, server: "" }), /name its server/);
   const duplicate = structuredClone(SCHEMA);
   duplicate.tools.push(structuredClone(SCHEMA.tools[0]));
   assert.throws(() => validateSchema(duplicate), /duplicate tool/);
@@ -107,6 +109,18 @@ test("errorResult is an MCP error without structured content", () => {
   assert.equal(mapped.isError, true);
   assert.equal(mapped.structuredContent, undefined);
   assert.equal(JSON.parse(mapped.content[0].text).error_code, "unknown_tool");
+});
+
+test("schemaCommand prefers the explicit command override", () => {
+  assert.deepEqual(
+    schemaCommand({ override: JSON.stringify(["python", "worker.py", "manifest"]) }),
+    ["python", "worker.py", "manifest"],
+  );
+  assert.deepEqual(
+    schemaCommand({ python: "python", cli: "cli.py" }),
+    ["python", "cli.py", "--compact", "dump-manifest"],
+  );
+  assert.throws(() => schemaCommand({ override: "not-json" }), /not valid JSON/);
 });
 
 test("workerCommand puts --config before the worker subcommand", () => {

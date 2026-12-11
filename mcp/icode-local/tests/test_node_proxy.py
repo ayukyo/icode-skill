@@ -27,7 +27,8 @@ try:
 except Exception:
     NODE = shutil.which("node")
 
-SDK = LOCAL / "node" / "node_modules" / "@modelcontextprotocol" / "sdk" / "package.json"
+PROXY = LOCAL.parent / "_lib" / "node-proxy"
+SDK = PROXY / "node_modules" / "@modelcontextprotocol" / "sdk" / "package.json"
 
 
 @unittest.skipUnless(
@@ -76,7 +77,7 @@ class NodeProxyTests(unittest.TestCase):
             "PYTHONDONTWRITEBYTECODE": "1",
         })
         self.process = subprocess.Popen(
-            [NODE, str(LOCAL / "node" / "src" / "server.mjs")],
+            [NODE, str(PROXY / "src" / "server.mjs")],
             cwd=str(LOCAL), env=env,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             text=True, encoding="utf-8", errors="replace", bufsize=1,

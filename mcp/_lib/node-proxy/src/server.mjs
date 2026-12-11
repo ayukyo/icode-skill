@@ -48,10 +48,36 @@ export function loadSchema(path) {
   }
 }
 
-export function generateSchema(python, cli, cwd = DEFAULT_TARGET) {
+export function schemaCommand({ python, cli, override } = {}) {
+  const raw = override ?? process.env.ICODE_LOCAL_SCHEMA_COMMAND;
+  if (raw) {
+    let parsed;
+    try {
+      parsed = JSON.parse(raw);
+    } catch (error) {
+      throw new Error(`ICODE_LOCAL_SCHEMA_COMMAND is not valid JSON: ${error.message}`);
+    }
+    if (!Array.isArray(parsed) || parsed.length === 0
+        || parsed.some((item) => typeof item !== "string")) {
+      throw new Error("ICODE_LOCAL_SCHEMA_COMMAND must be a non-empty string array");
+    }
+    return parsed;
+  }
+  if (!python || !cli) {
+    throw new Error("python and cli paths are required to generate the tools schema");
+  }
+  return [python, cli, "--compact", "dump-manifest"];
+}
+
+export function generateSchema(command, cwd = DEFAULT_TARGET) {
+  if (!Array.isArray(command) || command.length === 0
+      || command.some((item) => typeof item !== "string")) {
+    throw new Error("schema command must be a non-empty string array");
+  }
+  const [program, ...args] = command;
   let result;
   try {
-    result = spawnSync(python, [cli, "--compact", "dump-manifest"], {
+    result = spawnSync(program, args, {
       cwd,
       env: process.env,
       encoding: "utf8",
@@ -66,7 +92,7 @@ export function generateSchema(python, cli, cwd = DEFAULT_TARGET) {
   }
   if (result.status !== 0) {
     throw new Error(
-      `dump-manifest exited ${result.status}: ${(result.stderr || "").slice(-500)}`);
+      `schema command exited ${result.status}: ${(result.stderr || "").slice(-500)}`);
   }
   try {
     return JSON.parse(result.stdout);
@@ -75,16 +101,18 @@ export function generateSchema(python, cli, cwd = DEFAULT_TARGET) {
   }
 }
 
-export function loadOrGenerateSchema({ schemaPath, python, cli, cwd = DEFAULT_TARGET } = {}) {
+export function loadOrGenerateSchema({
+  schemaPath, python, cli, cwd = DEFAULT_TARGET, command,
+} = {}) {
   if (schemaPath) {
     try {
       return loadSchema(schemaPath);
     } catch (error) {
       process.stderr.write(
-        `icode-local node proxy: ${error.message}; regenerating from cli.py\n`);
+        `icode-local node proxy: ${error.message}; regenerating from the schema command\n`);
     }
   }
-  return generateSchema(python, cli, cwd);
+  return generateSchema(command || schemaCommand({ python, cli }), cwd);
 }
 
 export function validateSchema(data) {
@@ -95,8 +123,8 @@ export function validateSchema(data) {
     throw new Error(
       `tools schema contract_version ${data.contract_version} != ${CONTRACT_VERSION}`);
   }
-  if (data.server !== "icode-local") {
-    throw new Error(`unexpected tools schema server: ${data.server}`);
+  if (typeof data.server !== "string" || !data.server) {
+    throw new Error("tools schema must name its server");
   }
   if (!Array.isArray(data.tools)) {
     throw new Error("tools schema must contain a tools array");
@@ -385,9 +413,10 @@ export async function main() {
   const python = process.env.ICODE_LOCAL_PYTHON || defaultPython(target);
   const cli = process.env.ICODE_LOCAL_CLI || join(target, "cli.py");
   const config = process.env.ICODE_LOCAL_CONFIG || join(target, "config.json");
-  const tools = validateSchema(loadOrGenerateSchema({
+  const schema = loadOrGenerateSchema({
     schemaPath, python, cli, cwd: target,
-  }));
+  });
+  const tools = validateSchema(schema);
   const descriptors = toolDescriptors(tools);
   const byName = new Map(tools.map((tool) => [tool.name, tool]));
   for (const tool of tools) {
@@ -402,7 +431,7 @@ export async function main() {
   );
 
   const server = new Server(
-    { name: "icode-local", version: "1.0.0" },
+    { name: schema.server, version: "1.0.0" },
     { capabilities: { tools: {} } },
   );
   server.onerror = (error) => {

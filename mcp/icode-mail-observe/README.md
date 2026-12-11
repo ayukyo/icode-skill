@@ -2,6 +2,10 @@
 
 ICODE 的 optional unattended mailbox adapter（可选无人值守邮件适配器）。它只在邮箱范围搜索、无浏览器环境或用户显式选择 IMAP 时列出 allowlist 内目录、读取邮件/RFC 线程并受控保存附件；用户提供显式网页邮件链接时，默认复用已经登录的浏览器，不需要安装或配置本 MCP。
 
+## 传输适配器（回环被拦）
+
+安装器默认注册 FastMCP。若本机回环被 VPN/TUN/终端安全软件拦截，且 Node ≥18 + npm 可用，安装器自动改用共享 Node proxy（`mcp/_lib/node-proxy`）：生成 `tools_schema.json`，注册 node 入口，工具调用转发给 `mcp/_lib/fastmcp_worker.py`。本服务的工具都是同步函数，node 适配器下功能完整。可用 `ICODE_MCP_ADAPTER=fastmcp|node|auto` 覆盖。
+
 ## 安全边界
 
 - 邮箱始终以 `readonly=True` 打开，正文始终使用 `BODY.PEEK[]`，不会造成已读状态变化。

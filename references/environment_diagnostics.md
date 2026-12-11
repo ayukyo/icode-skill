@@ -25,7 +25,7 @@ Windows 可使用 `py -3`。默认读取 Claude JSON，以及已存在的 CodeBu
 
 Windows 上 asyncio 用 `socket.socketpair()` 创建事件循环自管道。VPN/TUN 代理或终端安全软件拦截 `127.0.0.1`/`::1` 时，所有 Python FastMCP 服务会在 `initialize` 前挂起，宿主只报连接超时。`runtime_inventory()` 的 `loopback` 项与各服务启动守卫会提前返回 `ICODE_MCP_LOOPBACK_BLOCKED`（退出码 78）；此时需恢复回环或对相关进程加排除，重启宿主后再验证，不能把静态 `static_ok` 当作运行可用。相对命令名按条目 PATH 或当前进程 PATH 解析，因此结果也受实际宿主启动环境影响。Windows 的绝对 Node + npx-cli.js 还需检查包启动器所用的子进程 `node` 是否可由 PATH 解析；缺失报告 `node_runner_not_found`。修复复用 `platform_entry.py` 的 Node PATH 构造，保留用户其他 env，不通过增加超时掩盖启动失败。`enabled=false` / `disabled=true` 标为 disabled；`remote_unprobed`、`relative_command_unresolved` 等状态不能改写成握手通过。
 
-若安装器选择 node adapter，loopback 被拦不是问题：`diagnose_registration` 的每行 `adapter` 字段显示 `node`，`--fix --only icode-local --probe` 可验证 Node proxy 的 initialize 握手。`adapter` 从导出 `_meta.adapter` 或 entry 形态（`server.mjs`/`server.py`）推断。node 条目的 Node 命令可随 `--fix` 重定位；worker 的 Python 路径由安装器生成，`--probe` 只验证 initialize，不替代真实工具调用验收。
+若安装器选择 node adapter，loopback 被拦不是问题：`diagnose_registration` 的每行 `adapter` 字段显示 `node`，`--fix --only <server> --probe` 可验证共享 Node proxy 的 initialize 握手；该模式适用于 `icode-local`、`cheap-research`、`icode-device-observe`、`icode-mail-observe`。`adapter` 从导出 `_meta.adapter` 或 entry 形态（`server.mjs`/`server.py`）推断。node 条目的 Node 命令可随 `--fix` 重定位；worker 的 Python 路径由安装器生成，`--probe` 只验证 initialize，不替代真实工具调用验收。
 
 若 fastmcp 与 node 都不可用，可使用同一安装目录的同步 CLI 作为声明降级：`python3 mcp/icode-local/cli.py call <tool> --args-json '<json>'`（Windows 用 `.venv\Scripts\python.exe`）。该入口不创建 asyncio 事件循环，直接调用同一业务函数；`health_probe_python_server` 等需要事件循环的工具返回 `requires_event_loop`，不得记为成功。降级留痕见 [mcp_per_step.md](mcp_per_step.md)「降级路径」。
 

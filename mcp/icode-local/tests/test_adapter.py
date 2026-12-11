@@ -110,30 +110,35 @@ class AdapterTests(unittest.TestCase):
     def test_build_node_entry(self):
         with tempfile.TemporaryDirectory() as temporary:
             target = Path(temporary).resolve()
-            (target / "node" / "src").mkdir(parents=True)
-            (target / "node" / "src" / "server.mjs").write_text("// proxy", encoding="utf-8")
+            proxy = target / "proxy"
+            (proxy / "src").mkdir(parents=True)
+            (proxy / "src" / "server.mjs").write_text("// proxy", encoding="utf-8")
             (target / "tools_schema.json").write_text("{}", encoding="utf-8")
             entry = self.adapter.build_node_entry(
-                target, node="C:/node/node.exe", python="C:/venv/python.exe")
+                target, node="C:/node/node.exe", python="C:/venv/python.exe",
+                proxy_dir=proxy)
             self.assertEqual(entry["command"], "C:/node/node.exe")
-            self.assertEqual(entry["args"], [str(target / "node" / "src" / "server.mjs")])
+            self.assertEqual(entry["args"], [str(proxy / "src" / "server.mjs")])
             self.assertEqual(entry["cwd"], str(target))
             self.assertEqual(entry["env"]["ICODE_LOCAL_PYTHON"], "C:/venv/python.exe")
             self.assertEqual(entry["env"]["ICODE_LOCAL_CONFIG"], str(target / "config.json"))
             self.assertEqual(entry["env"]["ICODE_LOCAL_SCHEMA"], str(target / "tools_schema.json"))
+            self.assertEqual(entry["env"]["ICODE_LOCAL_TARGET"], str(target))
 
     def test_entry_output_file(self):
         with tempfile.TemporaryDirectory() as temporary:
             target = Path(temporary).resolve()
-            (target / "node" / "src").mkdir(parents=True)
-            (target / "node" / "src" / "server.mjs").write_text(
+            proxy = target / "proxy"
+            (proxy / "src").mkdir(parents=True)
+            (proxy / "src" / "server.mjs").write_text(
                 "// proxy", encoding="utf-8")
             (target / "tools_schema.json").write_text("{}", encoding="utf-8")
             output = target / "entry.json"
             with contextlib.redirect_stdout(io.StringIO()):
                 code = self.adapter.main([
                     "entry", "--target", str(target), "--node", "C:/node.exe",
-                    "--python", "C:/python.exe", "--output", str(output),
+                    "--python", "C:/python.exe", "--proxy", str(proxy),
+                    "--output", str(output),
                 ])
             self.assertEqual(code, 0)
             data = json.loads(output.read_text(encoding="utf-8"))
@@ -143,10 +148,12 @@ class AdapterTests(unittest.TestCase):
     def test_build_node_entry_requires_schema(self):
         with tempfile.TemporaryDirectory() as temporary:
             target = Path(temporary).resolve()
-            (target / "node" / "src").mkdir(parents=True)
-            (target / "node" / "src" / "server.mjs").write_text("// proxy", encoding="utf-8")
+            proxy = target / "proxy"
+            (proxy / "src").mkdir(parents=True)
+            (proxy / "src" / "server.mjs").write_text("// proxy", encoding="utf-8")
             with self.assertRaises(self.adapter.AdapterError):
-                self.adapter.build_node_entry(target, node="C:/node/node.exe")
+                self.adapter.build_node_entry(
+                    target, node="C:/node/node.exe", proxy_dir=proxy)
 
 
 @unittest.skipUnless(HAS_MCP, "mcp SDK is not installed")

@@ -244,6 +244,6 @@
 - **memory 不可用**：本对话手动笔记兜底，标降级
 - **cheap-research 不可用**：主会话按原始证据兜底；只有宿主确实支持时才选用可用的低成本子代理，不绑定具体模型名。子代理按 [subagent_spawn_wait.md](subagent_spawn_wait.md) 使用宿主可执行的有界等待；未完成的必要证据保留债务。
 
-- **ICODE 本地 MCP 套件不可用**：先区分未暴露、策略禁止、实际调用失败和 loopback 被拦。若 `mcp_doctor` 显示 `adapter=node`，原生工具仍可用，不需要降级；仅当 fastmcp 与 node 都不可用（宿主未暴露 `icode-local`，或 `runtime.loopback.available=false` 且没有 node adapter）时，使用同一安装目录的同步 CLI（以 MCP 安装返回的 runtime_root 为基准）：`<venv-python> mcp/icode-local/cli.py call <tool> --args-json '<json>'`。记录命令、参数摘要、退出码和输出摘要；gate 以 `degraded_after_attempt` 或 `unavailable_before_call` 留痕，不把 CLI 调用记为 MCP 调用。`health_probe_python_server` 需要事件循环，回环被拦时返回 `requires_event_loop`，不得记为成功。
+- **ICODE 本地 MCP 套件不可用**：先区分未暴露、策略禁止、实际调用失败和 loopback 被拦。若 `mcp_doctor` 显示 `adapter=node`，`icode-local`、`cheap-research`、`icode-device-observe`、`icode-mail-observe` 的原生工具仍可用，不需要降级；`cheap-research` 的本地确定性工具可直接用，真正需要事件循环的 LLM/fetch 工具会返回 `requires_event_loop`，不得记为连接失败。仅当 fastmcp 与 node 都不可用时：`icode-local` 使用同一安装目录的同步 CLI（以 MCP 安装返回的 runtime_root 为基准）`<venv-python> mcp/icode-local/cli.py call <tool> --args-json '<json>'`；其余三个服务没有独立 CLI，按“工具不可用”记录。记录命令、参数摘要、退出码和输出摘要；gate 以 `degraded_after_attempt` 或 `unavailable_before_call` 留痕，不把 CLI 调用记为 MCP 调用。`health_probe_python_server` 需要事件循环，回环被拦时返回 `requires_event_loop`，不得记为成功。
 
 **降级不是错误，但必须显式声明**：工具可调用时先实际尝试；工具未暴露时按 thinking_core 的 `unavailable_before_call` 记录发现依据、替代方法与结果引用，不伪造 attempted=true。

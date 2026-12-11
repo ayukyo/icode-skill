@@ -14,7 +14,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -25,128 +24,14 @@ LIB_DIR = LOCAL.parent / "_lib"
 if str(LIB_DIR) not in sys.path:
     sys.path.insert(0, str(LIB_DIR))
 
-from environment_diagnostics import probe_loopback  # noqa: E402
-from find_node import find_node_npx  # noqa: E402
-
-CONTRACT_VERSION = 1
-ADAPTERS = ("auto", "fastmcp", "node", "cli")
-MIN_NODE_MAJOR = 18
-
-
-class AdapterError(RuntimeError):
-    """A deterministic adapter selection or preparation failure."""
+import transport_adapter  # noqa: E402
+from transport_adapter import (  # noqa: E402
+    ADAPTERS, CONTRACT_VERSION, AdapterError,
+    detect_node, npm_command, node_major, select_adapter, select_environment,
+)
 
 
-def _windows(windows: bool | None = None) -> bool:
-    return os.name == "nt" if windows is None else windows
-
-
-def npm_command(node: str | None, windows: bool | None = None) -> list[str] | None:
-    """Return a command prefix that runs npm, preferring node + npm-cli.js.
-
-    Windows ``npm.cmd`` is a batch file, so invoking it directly through
-    ``CreateProcess`` is unreliable.  ``node npm-cli.js`` is the portable form
-    whenever the npm payload is shipped with Node.
-    """
-    if not node:
-        return None
-    node_dir = Path(node).resolve().parent
-    for candidate in (
-        node_dir / "node_modules" / "npm" / "bin" / "npm-cli.js",
-        node_dir.parent / "lib" / "node_modules" / "npm" / "bin" / "npm-cli.js",
-    ):
-        if candidate.is_file():
-            return [str(Path(node).resolve()), str(candidate)]
-    if _windows(windows):
-        cmd = node_dir / "npm.cmd"
-        if cmd.is_file():
-            return [os.environ.get("COMSPEC") or "cmd.exe", "/c", str(cmd)]
-    else:
-        npm = node_dir / "npm"
-        if npm.is_file():
-            return [str(npm)]
-    found = shutil.which("npm")
-    if not found:
-        return None
-    if _windows(windows) and found.lower().endswith((".cmd", ".bat")):
-        return [os.environ.get("COMSPEC") or "cmd.exe", "/c", found]
-    return [found]
-
-
-def node_major(node: str | None, timeout: float = 5.0) -> int | None:
-    """Return the Node major version, or None when it cannot be observed."""
-    if not node:
-        return None
-    try:
-        result = subprocess.run(
-            [node, "--version"], capture_output=True, text=True,
-            encoding="utf-8", errors="replace", timeout=timeout,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    text = (result.stdout or "").strip()
-    if not text.startswith("v"):
-        return None
-    try:
-        return int(text[1:].split(".", 1)[0])
-    except ValueError:
-        return None
-
-
-def detect_node(windows: bool | None = None) -> dict[str, Any]:
-    """Observe Node/npm without writing anything."""
-    node, _npx = find_node_npx()
-    major = node_major(node)
-    npm = npm_command(node, windows)
-    return {
-        "node": node,
-        "node_major": major,
-        "npm": npm,
-        "ready": bool(node and major is not None and major >= MIN_NODE_MAJOR and npm),
-    }
-
-
-def select_adapter(python_ok: bool, loopback: dict[str, Any],
-                   node_ready: bool, override: str = "auto") -> dict[str, Any]:
-    """Pure selection matrix; callers supply observed facts for testability."""
-    if override not in ADAPTERS:
-        raise AdapterError(f"unknown adapter override: {override}")
-    if not python_ok:
-        if override in {"fastmcp", "node", "cli"}:
-            raise AdapterError(f"{override} adapter requires Python")
-        return {"adapter": "none", "reason": "python_missing"}
-    if override != "auto":
-        if override == "node" and not node_ready:
-            raise AdapterError("node adapter requires Node >= 18 and npm")
-        return {"adapter": override, "reason": "override"}
-    if bool(loopback.get("available")):
-        return {"adapter": "fastmcp", "reason": "loopback_available"}
-    status = str(loopback.get("status") or "unknown")
-    if node_ready:
-        return {"adapter": "node", "reason": f"loopback_{status}"}
-    return {"adapter": "cli", "reason": f"loopback_{status}_no_node"}
-
-
-def select_environment(target: Path = LOCAL, override: str = "auto") -> dict[str, Any]:
-    """Observe the current host and return the adapter decision."""
-    loopback = probe_loopback(1.0)
-    node = detect_node()
-    decision = select_adapter(
-        python_ok=Path(sys.executable).is_file(),
-        loopback=loopback,
-        node_ready=bool(node["ready"]),
-        override=override,
-    )
-    decision.update({
-        "contract_version": CONTRACT_VERSION,
-        "target": str(Path(target).resolve()),
-        "python": sys.executable,
-        "node": node["node"],
-        "node_major": node["node_major"],
-        "npm": node["npm"],
-        "loopback": loopback,
-    })
-    return decision
+NODE_PROXY = LIB_DIR / "node-proxy"
 
 
 def _write_json(path: Path, value: Any) -> None:
@@ -193,32 +78,10 @@ def write_schema(target: Path = LOCAL, output: Path | None = None,
             "tools": len(data.get("tools", []))}
 
 
-def prepare_node(target: Path = LOCAL, timeout: float = 300.0) -> dict[str, Any]:
-    """Install the Node proxy dependencies from the pinned lockfile."""
-    target = Path(target).resolve()
-    node = detect_node()
-    if not node["ready"]:
-        raise AdapterError("node adapter requires Node >= 18 and npm")
-    package = target / "node"
-    for name in ("package.json", "package-lock.json"):
-        if not (package / name).is_file():
-            raise AdapterError(f"node package is incomplete: {package / name}")
-    command = [*node["npm"], "ci", "--omit=dev", "--no-audit", "--no-fund"]
-    try:
-        result = subprocess.run(
-            command, cwd=package, capture_output=True, text=True,
-            encoding="utf-8", errors="replace", timeout=timeout,
-        )
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        raise AdapterError(f"npm ci failed: {exc}") from exc
-    if result.returncode:
-        detail = (result.stderr or result.stdout or "").strip()[-800:]
-        raise AdapterError(f"npm ci exited {result.returncode}: {detail}")
-    sdk = package / "node_modules" / "@modelcontextprotocol" / "sdk" / "package.json"
-    if not sdk.is_file():
-        raise AdapterError("npm ci did not install @modelcontextprotocol/sdk")
-    return {"ok": True, "node": node["node"], "npm": node["npm"],
-            "package": str(package)}
+def prepare_node(target: Path = LOCAL, timeout: float = 300.0,
+                 proxy: Path | None = None) -> dict[str, Any]:
+    """Install the shared Node proxy dependencies from the pinned lockfile."""
+    return transport_adapter.prepare_node(proxy or NODE_PROXY, timeout)
 
 
 def unregister_entries(name: str, hosts: list[str]) -> dict[str, Any]:
@@ -253,27 +116,30 @@ def unregister_entries(name: str, hosts: list[str]) -> dict[str, Any]:
 
 
 def build_node_entry(target: Path = LOCAL, node: str | None = None,
-                     python: str | None = None) -> dict[str, Any]:
-    """Build the host registration entry for the Node proxy."""
+                     python: str | None = None,
+                     proxy_dir: Path | None = None) -> dict[str, Any]:
+    """Build the host registration entry for the shared Node proxy."""
     target = Path(target).resolve()
     node = node or detect_node()["node"]
     if not node:
         raise AdapterError("node is required for the node adapter")
-    proxy = target / "node" / "src" / "server.mjs"
-    if not proxy.is_file():
-        raise AdapterError(f"node proxy is missing: {proxy}")
+    proxy = Path(proxy_dir).resolve() if proxy_dir else NODE_PROXY
+    entry = proxy / "src" / "server.mjs"
+    if not entry.is_file():
+        raise AdapterError(f"node proxy is missing: {entry}")
     schema = target / "tools_schema.json"
     if not schema.is_file():
         raise AdapterError(f"tools_schema.json is missing: {schema}; run write-schema first")
     return {
         "command": node,
-        "args": [str(proxy)],
+        "args": [str(entry)],
         "cwd": str(target),
         "env": {
             "ICODE_LOCAL_PYTHON": python or sys.executable,
             "ICODE_LOCAL_CONFIG": str(target / "config.json"),
             "ICODE_LOCAL_SCHEMA": str(schema),
             "ICODE_LOCAL_WORKER_TIMEOUT_SECONDS": "300",
+            "ICODE_LOCAL_TARGET": str(target),
         },
     }
 
@@ -313,6 +179,7 @@ def _parser() -> argparse.ArgumentParser:
     entry.add_argument("--target", type=Path, default=LOCAL)
     entry.add_argument("--node")
     entry.add_argument("--python")
+    entry.add_argument("--proxy", type=Path)
     entry.add_argument("--output", type=Path)
     unregister = sub.add_parser("unregister", help="remove managed MCP registrations")
     unregister.add_argument("--name", default="icode-local")
@@ -340,7 +207,7 @@ def main(argv: list[str] | None = None) -> int:
             _emit(prepare_node(args.target, args.timeout))
             return 0
         if args.command == "entry":
-            entry = build_node_entry(args.target, args.node, args.python)
+            entry = build_node_entry(args.target, args.node, args.python, args.proxy)
             if args.output is not None:
                 _write_json(args.output, entry)
             _emit(entry)

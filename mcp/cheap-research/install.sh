@@ -116,11 +116,61 @@ if [ ! -f "$TARGET/config.json" ]; then
   echo ""
 fi
 
-# 4. 注册到 ~/.claude.json
 # Git Bash resolves the .exe suffix; MCP hosts need the actual executable path.
 PY="$("$PYBIN/python" -c 'import sys; print(sys.executable)')"
 SERVER="$TARGET/server.py"
-"$PYTHON_BIN" "$TARGET/scripts/register_mcp.py" "$PY" "$SERVER" "$TARGET"
+
+# 4. 传输适配器：回环被拦且 Node/npm 可用时注册共享 Node proxy
+ADAPTER="fastmcp"
+ENTRY_FILE=""
+LIB_TARGET="$(dirname "$TARGET")/_lib"
+if [ -f "$LIB_TARGET/transport_adapter.py" ]; then
+  ADAPTER="$("$PYBIN/python" "$LIB_TARGET/transport_adapter.py" select \
+    --override "${ICODE_MCP_ADAPTER:-auto}" --format value)" || {
+    echo "❌ cheap-research adapter 选择失败" >&2
+    exit 1
+  }
+  echo "   cheap-research adapter: $ADAPTER"
+  if [ "$ADAPTER" = "node" ]; then
+    if ! "$PYBIN/python" "$LIB_TARGET/transport_adapter.py" write-schema \
+        --server "$SERVER" --config-env CHEAP_RESEARCH_CONFIG \
+        --config "$TARGET/config.json" --output "$TARGET/tools_schema.json" >/dev/null; then
+      echo "⚠️ cheap-research tools_schema.json 生成失败" >&2
+      [ "${ICODE_MCP_ADAPTER:-auto}" != "auto" ] && exit 1
+      ADAPTER="fastmcp"
+    fi
+    if [ "$ADAPTER" = "node" ] \
+      && ! "$PYBIN/python" "$LIB_TARGET/transport_adapter.py" prepare-node >/dev/null; then
+      echo "⚠️ cheap-research Node proxy 依赖安装失败" >&2
+      [ "${ICODE_MCP_ADAPTER:-auto}" != "auto" ] && exit 1
+      ADAPTER="fastmcp"
+    fi
+    if [ "$ADAPTER" = "node" ]; then
+      ENTRY_FILE="$TARGET/.adapter-entry.json"
+      if ! "$PYBIN/python" "$LIB_TARGET/transport_adapter.py" entry \
+          --server-name cheap-research --server "$SERVER" \
+          --config-env CHEAP_RESEARCH_CONFIG --config "$TARGET/config.json" \
+          --schema "$TARGET/tools_schema.json" --python "$PY" \
+          --output "$ENTRY_FILE" >/dev/null; then
+        echo "❌ 无法生成 cheap-research Node proxy 入口" >&2
+        exit 1
+      fi
+    fi
+  elif [ "$ADAPTER" = "cli" ]; then
+    echo "⚠️ cheap-research: 回环被拦且 Node/npm 不可用；保留 FastMCP 注册（会 fail-fast）" >&2
+    ADAPTER="fastmcp"
+  fi
+fi
+
+# 5. 注册到 ~/.claude.json
+if [ -n "$ENTRY_FILE" ]; then
+  "$PYTHON_BIN" "$LIB_TARGET/register_python_mcp.py" cheap-research \
+    "$PY" "$SERVER" "$TARGET" CHEAP_RESEARCH_CONFIG --entry-file "$ENTRY_FILE"
+  rm -f "$ENTRY_FILE"
+else
+  "$PYTHON_BIN" "$TARGET/scripts/register_mcp.py" "$PY" "$SERVER" "$TARGET"
+fi
+echo "   cheap-research adapter: $ADAPTER"
 
 echo ""
 echo "🎉 完成！"

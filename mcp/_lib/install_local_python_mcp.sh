@@ -19,8 +19,8 @@ if [ "$TARGET" = "/" ] || [ "$TARGET" = "$HOME" ] || [ "$(basename "$TARGET")" !
   echo "❌ 拒绝不安全的安装目标: $TARGET" >&2
   exit 1
 fi
+_py_ok() { [ "$("$@" -c 'print(1)' 2>/dev/null)" = "1" ]; }
 if [ "$NAME" = "icode-local" ]; then
-  _py_ok() { [ "$("$@" -c 'print(1)' 2>/dev/null)" = "1" ]; }
   PROFILE_PYTHON=()
   if [ -n "${ICODE_PYTHON_BIN:-}" ] && _py_ok "$ICODE_PYTHON_BIN"; then
     PROFILE_PYTHON=("$ICODE_PYTHON_BIN")
@@ -53,7 +53,7 @@ if command -v rsync >/dev/null 2>&1; then
   # A unified profile can reference custom config files inside this directory.
   [ "$NAME" != "icode-local" ] || delete_args=()
   rsync -a "${delete_args[@]}" --exclude='.venv/' --exclude='__pycache__/' --exclude='node_modules/' --exclude='config.json' "$SOURCE_DIR/" "$TARGET/"
-  rsync -a --delete --exclude='__pycache__/' "$LIB_SOURCE/" "$LIB_TARGET/"
+  rsync -a --delete --exclude='__pycache__/' --exclude='node_modules/' "$LIB_SOURCE/" "$LIB_TARGET/"
 else
   # 从已安装位置运行时 SOURCE_DIR 与 TARGET 可能同路径(顶层 install.sh
   # 调用的是已安装副本),此时同步是恒等操作:跳过同文件 cp,否则
@@ -75,7 +75,7 @@ else
     fi
     mkdir -p "$(dirname "$destination")"
     cp "$source" "$destination"
-  done < <(find "$LIB_SOURCE" -type f -not -path '*/__pycache__/*' -print0)
+  done < <(find "$LIB_SOURCE" -type f -not -path '*/__pycache__/*' -not -path '*/node_modules/*' -print0)
 fi
 if [ "$NAME" = "icode-local" ]; then
   "${PROFILE_PYTHON[@]}" "$SOURCE_DIR/stage_payload.py" --source "$SOURCE_DIR" --target "$TARGET"
@@ -89,12 +89,17 @@ if [ "$NAME" = "icode-local" ]; then
   # Freeze the validated command, including a possible py -3 launcher prefix.
   PYTHON_BIN=("${PROFILE_PYTHON[@]}")
 else
-  for candidate in python3 python; do
-    if command -v "$candidate" >/dev/null 2>&1 && "$candidate" --version 2>&1 | grep -qi python; then
-      PYTHON_BIN=("$(command -v "$candidate")")
-      break
-    fi
-  done
+  # Windows may expose a python3 stub without a real interpreter; validate by
+  # output and keep the py launcher as the last resort.
+  if [ -n "${ICODE_PYTHON_BIN:-}" ] && _py_ok "$ICODE_PYTHON_BIN"; then
+    PYTHON_BIN=("$ICODE_PYTHON_BIN")
+  elif _py_ok python3; then
+    PYTHON_BIN=(python3)
+  elif _py_ok python; then
+    PYTHON_BIN=(python)
+  elif _py_ok py -3; then
+    PYTHON_BIN=(py -3)
+  fi
 fi
 if [ ${#PYTHON_BIN[@]} -eq 0 ]; then
   echo "❌ 未找到可用 Python" >&2
@@ -162,6 +167,45 @@ if [ "$NAME" = "icode-local" ]; then
     # fail-fast FastMCP entry and surface the working CLI path; automated
     # unregistration belongs to the reconcile finish milestone.
     echo "⚠️ icode-local: 回环被拦且 Node/npm 不可用；保留 FastMCP 注册（会 fail-fast），请使用 $TARGET/cli.py" >&2
+    ADAPTER="fastmcp"
+  fi
+elif [ "$NAME" = "cheap-research" ] || [ "$NAME" = "icode-device-observe" ] \
+  || [ "$NAME" = "icode-mail-observe" ]; then
+  ADAPTER="$("$VENV_PY" "$LIB_TARGET/transport_adapter.py" select \
+    --override "${ICODE_MCP_ADAPTER:-auto}" --format value)" || {
+    echo "❌ $NAME adapter 选择失败" >&2
+    exit 1
+  }
+  echo "   $NAME adapter: $ADAPTER"
+  if [ "$ADAPTER" = "node" ]; then
+    if ! "$VENV_PY" "$LIB_TARGET/transport_adapter.py" write-schema \
+        --server "$TARGET/server.py" --config-env "$CONFIG_ENV" \
+        --config "$TARGET/config.json" --output "$TARGET/tools_schema.json" >/dev/null; then
+      echo "⚠️ $NAME tools_schema.json 生成失败" >&2
+      if [ "${ICODE_MCP_ADAPTER:-auto}" != "auto" ]; then exit 1; fi
+      ADAPTER="fastmcp"
+    fi
+    if [ "$ADAPTER" = "node" ] \
+      && ! "$VENV_PY" "$LIB_TARGET/transport_adapter.py" prepare-node >/dev/null; then
+      echo "⚠️ $NAME Node proxy 依赖安装失败" >&2
+      if [ "${ICODE_MCP_ADAPTER:-auto}" != "auto" ]; then exit 1; fi
+      ADAPTER="fastmcp"
+    fi
+    if [ "$ADAPTER" = "node" ]; then
+      ENTRY_FILE="$TARGET/.adapter-entry.json"
+      if ! "$VENV_PY" "$LIB_TARGET/transport_adapter.py" entry \
+          --server-name "$NAME" --server "$TARGET/server.py" \
+          --config-env "$CONFIG_ENV" --config "$TARGET/config.json" \
+          --schema "$TARGET/tools_schema.json" --python "$VENV_PY" \
+          --output "$ENTRY_FILE" >/dev/null; then
+        echo "❌ 无法生成 $NAME Node proxy 入口" >&2
+        exit 1
+      fi
+    fi
+  elif [ "$ADAPTER" = "cli" ]; then
+    # These servers have no standalone CLI fallback; keep the fail-fast
+    # FastMCP registration rather than registering a non-existent adapter.
+    echo "⚠️ $NAME: 回环被拦且 Node/npm 不可用；保留 FastMCP 注册（会 fail-fast）" >&2
     ADAPTER="fastmcp"
   fi
 fi

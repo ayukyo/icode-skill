@@ -137,7 +137,7 @@ jobs:
         run: python -m pytest -p no:anyio tests/test_mcp_install_reconcile.py tests/test_skill_retirement.py tests/test_claude_registry_unit.py tests/test_thinking_gate_unavailable.py tests/test_mcp_gate_unavailable.py -q
       - name: Windows Node proxy dependencies and unit tests
         run: |
-          cd mcp/icode-local/node
+          cd mcp/_lib/node-proxy
           npm ci --omit=dev --no-audit --no-fund
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm test
@@ -267,7 +267,7 @@ jobs:
           retention-days: 7
       - name: Node proxy dependencies and unit tests
         run: |
-          cd mcp/icode-local/node
+          cd mcp/_lib/node-proxy
           npm ci --omit=dev --no-audit --no-fund
           npm test
       - name: Offline regression tests
