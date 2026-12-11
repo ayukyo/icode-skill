@@ -11,7 +11,10 @@ import os
 from pathlib import Path
 import re
 import shutil
+import socket
 import stat
+import sys
+import threading
 
 try:
     import tomllib
@@ -24,6 +27,57 @@ except ImportError:  # Python 3.10: optional parser, never guess TOML with regex
 MAX_BYTES = 4 * 1024 * 1024
 SERVER_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 COMPARE_KEYS = ("command", "args", "env", "cwd")
+LOOPBACK_BLOCKED_CODE = "ICODE_MCP_LOOPBACK_BLOCKED"
+
+
+def probe_loopback(timeout: float = 1.0, windows: bool | None = None) -> dict:
+    """Observe whether asyncio can create its event-loop self-pipe.
+
+    Windows builds that pipe with ``socket.socketpair()``, which is a loopback
+    TCP connection. Some VPN, TUN-proxy or endpoint-security filters break
+    ``127.0.0.1``/``::1`` while normal network access keeps working; in that
+    state every FastMCP server blocks before it can answer ``initialize``.
+    The probe runs in a daemon thread because a blocked loopback makes
+    ``socketpair()`` hang instead of raising.
+    """
+    windows = os.name == "nt" if windows is None else windows
+    if not windows:
+        return {"available": True, "status": "not_required"}
+
+    outcome: dict[str, object] = {}
+
+    def worker() -> None:
+        try:
+            left, right = socket.socketpair()
+        except Exception as exc:  # A broken filter may raise, hang, or return junk.
+            outcome["error"] = type(exc).__name__
+            return
+        left.close()
+        right.close()
+        outcome["ok"] = True
+
+    thread = threading.Thread(target=worker, daemon=True, name="icode-loopback-probe")
+    thread.start()
+    thread.join(timeout)
+    if outcome.get("ok"):
+        return {"available": True, "status": "observed"}
+    return {"available": False, "status": "blocked",
+            "error": str(outcome.get("error") or "timeout")}
+
+
+def ensure_event_loop_support(timeout: float = 2.0, windows: bool | None = None) -> None:
+    """Exit with a named diagnostic when asyncio cannot create its self-pipe."""
+    status = probe_loopback(timeout, windows)
+    if status["status"] != "blocked":
+        return
+    sys.stderr.write(
+        f"{LOOPBACK_BLOCKED_CODE}: loopback is unavailable ({status.get('error')}); "
+        "asyncio cannot create its event-loop self-pipe. Check VPN/TUN proxy or "
+        "endpoint security filtering 127.0.0.1/::1, then restart the MCP host.\n")
+    sys.stderr.flush()
+    raise SystemExit(78)
+
+
 # A portable early warning, not a replacement for the full distribution checker.
 CORE_RESOURCES = (
     "SKILL.md", "mcp/_lib/platform_entry.py", "mcp/_lib/claude_registry.py",
@@ -61,6 +115,7 @@ def runtime_inventory():
     for name in ("python", "py", "git", "rg", "node", "wsl"):
         located, state = _search_command(name, os.environ.get("PATH", ""), os.name == "nt")
         rows[name] = {"available": bool(located) if state == "observed" else None, "status": state}
+    rows["loopback"] = probe_loopback(timeout=1.0)
     return rows
 
 
@@ -256,9 +311,13 @@ def diagnose_registration(host_config, entries_dir=None, *, system=None, max_ser
                     row["expected_status"] = "unreadable"
         report["servers"].append(row)
     neutral = {"static_ok", "disabled", "remote_unprobed"}
+    # Drift stays visible per row. Several hosts share one export with
+    # different env shapes, so a healthy entry must not become a "problem"
+    # just because another host customized PATH. A non-neutral status is
+    # already counted above.
     report["summary"] = {"total": len(names), "problems": sum(
-        row["status"] not in neutral or row["drift"]
-        or row["expected_status"] not in neutral | {"absent"} for row in report["servers"])}
+        row["status"] not in neutral or row["expected_status"] not in neutral | {"absent"}
+        for row in report["servers"])}
     return report
 
 

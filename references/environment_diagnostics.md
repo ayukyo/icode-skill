@@ -21,11 +21,13 @@ Windows 可使用 `py -3`。默认读取 Claude JSON，以及已存在的 CodeBu
 
 默认退出 0 表示查询已完成，问题数见 `summary.problems`；`--strict` 在有问题时退出 1。参数错误退出 2。所有输出为 schema_version=1 JSON。不读取/回传密钥字段值、命令参数或环境变量值，不启动注册命令、不下载依赖、不写配置、不生成备份。配置与单文件读取上限 4 MiB，默认最多 100 项服务；无法完整读取时保留问题，不宣称健康。
 
-分类包含 `foreign_os`、`command_not_found`、`stale_entrypoint`、`wrapper_shebang`、`missing`、`invalid_entry`；`drift` 与 `different_fields` 单独展示。相对命令名按条目 PATH 或当前进程 PATH 解析，因此结果也受实际宿主启动环境影响。Windows 的绝对 Node + npx-cli.js 还需检查包启动器所用的子进程 `node` 是否可由 PATH 解析；缺失报告 `node_runner_not_found`。修复复用 `platform_entry.py` 的 Node PATH 构造，保留用户其他 env，不通过增加超时掩盖启动失败。`enabled=false` / `disabled=true` 标为 disabled；`remote_unprobed`、`relative_command_unresolved` 等状态不能改写成握手通过。
+分类包含 `foreign_os`、`command_not_found`、`stale_entrypoint`、`wrapper_shebang`、`missing`、`invalid_entry`；`drift` 与 `different_fields` 单独展示。健康条目（`static_ok`/`disabled`/`remote_unprobed`）的 env/cwd 差异按宿主定制展示，不计入 `summary.problems`；非中性状态仍计入。
+
+Windows 上 asyncio 用 `socket.socketpair()` 创建事件循环自管道。VPN/TUN 代理或终端安全软件拦截 `127.0.0.1`/`::1` 时，所有 Python FastMCP 服务会在 `initialize` 前挂起，宿主只报连接超时。`runtime_inventory()` 的 `loopback` 项与各服务启动守卫会提前返回 `ICODE_MCP_LOOPBACK_BLOCKED`（退出码 78）；此时需恢复回环或对相关进程加排除，重启宿主后再验证，不能把静态 `static_ok` 当作运行可用。相对命令名按条目 PATH 或当前进程 PATH 解析，因此结果也受实际宿主启动环境影响。Windows 的绝对 Node + npx-cli.js 还需检查包启动器所用的子进程 `node` 是否可由 PATH 解析；缺失报告 `node_runner_not_found`。修复复用 `platform_entry.py` 的 Node PATH 构造，保留用户其他 env，不通过增加超时掩盖启动失败。`enabled=false` / `disabled=true` 标为 disabled；`remote_unprobed`、`relative_command_unresolved` 等状态不能改写成握手通过。
 
 health MCP 提供相同的 `diagnose_registration(host_config, entries_dir=None)`，配置、目录与每个导出文件逐个应用 allowed_roots。CLI 是本机显式诊断入口，不扩展 MCP 的权限。
 
-修复按问题定位：安装漂移走官方 `scripts/sync-to-global.sh` 预览→apply→摘要/配置/入口复核→二次预览；注册漂移先核对导出来源与对应安装器，展示具体目标后按授权重新注册。不存在通用 `--fix`；不得运行任意配置项或自动删除其他服务。重载宿主后再验证工具。
+修复分两类。安装漂移走官方 `scripts/sync-to-global.sh` 预览→apply→摘要/配置/入口复核→二次预览。注册漂移使用 `python3 tools/mcp_doctor.py --fix [--only <name>] [--host <host>] [--node <path>] [--probe]`：`--fix` 必须显式开启，默认仍只读；只处理在导出目录 `~/.claude/icode_data/mcp_entries/` 中有条目的受管 server。修复以导出条目为模板，把 Node 可执行文件及其派生路径（`npx-cli.js`、`env.PATH` 中的 Node 目录、Node 目录下的其他绝对路径）重定位到当前宿主解析出的运行时；不改包路径、不新增 server、不删除其他服务。每次写配置前在同目录生成带时间戳的备份，原子写后回读比对；重写条目必须仍为 `static_ok`。Codex 只通过官方 `codex mcp` CLI 替换，不直接改 TOML。没有导出条目或没有 Node 引用的条目返回 `unmanaged` / `no_node_reference`，提示重装对应子工程。`--probe` 仅在 `--fix` 下可用：对刚修复的条目发起一次有界 `initialize` 握手；配合 `--only <name>` 时也可验证当前已存在但未改写的条目。只回传 `ok`/`timeout`/`spawn_failed`/`invalid_response`，不回传子进程输出。重载宿主后再验证真实工具调用；静态通过和握手成功都不等于当前会话已加载。
 
 ## 请求能力与阻断恢复
 

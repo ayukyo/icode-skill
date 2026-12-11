@@ -21,6 +21,7 @@ from local_mcp_common import READ_ONLY_ANNOTATIONS, describe, expand_path, fail,
 from environment_diagnostics import diagnose_registration as inspect_registration  # noqa: E402
 from mcp import ClientSession, StdioServerParameters  # noqa: E402
 from mcp.client.stdio import stdio_client  # noqa: E402
+from environment_diagnostics import ensure_event_loop_support  # noqa: E402
 from mcp.server.fastmcp import FastMCP  # noqa: E402
 
 SERVER_NAME = "icode-mcp-health"
@@ -267,4 +268,5 @@ def scan_sensitive_payload(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 if __name__ == "__main__":
+    ensure_event_loop_support()
     mcp.run()

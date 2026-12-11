@@ -73,6 +73,20 @@ def test_adapter_omitted_cwd_is_not_drift_but_explicit_change_is(tmp_path, host)
         assert row["drift"] is drift
 
 
+def test_healthy_entry_drift_is_visible_but_not_counted_as_a_problem(tmp_path):
+    """One export is shared by hosts with different env shapes; PATH drift on a
+    working entry is host customization, not a registration failure."""
+    entry = {"command": sys.executable, "args": []}
+    config = write(tmp_path / "host.json", {"mcpServers": {
+        "demo": dict(entry, env={"PATH": str(tmp_path)})}})
+    entries = tmp_path / "entries"
+    write(entries / "demo.json", dict(entry, env={}))
+    row = diagnostics().diagnose_registration(config, entries)["servers"][0]
+    assert row["status"] == "static_ok" and row["drift"] is True
+    assert row["different_fields"] == ["env"]
+    assert diagnostics().diagnose_registration(config, entries)["summary"]["problems"] == 0
+
+
 def test_nested_foreign_arg_drift_missing_and_remote_are_distinct(tmp_path):
     config = write(tmp_path / "host.json", {"mcpServers": {
         "nested": {"command": "cmd", "args": ["/c", "/usr/local/bin/npx"]},

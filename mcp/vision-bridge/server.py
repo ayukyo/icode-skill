@@ -30,6 +30,10 @@ _SERVER_DIR = Path(__file__).resolve().parent
 if str(_SERVER_DIR) not in sys.path:
     sys.path.insert(0, str(_SERVER_DIR))
 
+_LIB_DIR = Path(__file__).resolve().parents[1] / "_lib"
+if str(_LIB_DIR) not in sys.path:
+    sys.path.insert(0, str(_LIB_DIR))
+from environment_diagnostics import ensure_event_loop_support  # noqa: E402
 from mcp.server.fastmcp import FastMCP  # noqa: E402
 
 from providers.base import UnconfiguredProvider  # noqa: E402
@@ -348,4 +352,5 @@ if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] in (
             "--analyze-media", "--analyze-evidence", "--capabilities", "-h", "--help"):
         sys.exit(_run_cli_analyze(sys.argv[1:]))
+    ensure_event_loop_support()
     mcp.run()

@@ -160,7 +160,7 @@ Windows 可使用便携 Node；Python 探测验证真实执行结果并支持 `p
 
 ## 与其他步骤的关系
 
-安装或升级结束后，按 [环境诊断与现场登记](../references/environment_diagnostics.md) 执行 `python3 tools/mcp_doctor.py --json`；从明确源码仓安装时附 `--source <源码根>` 检查核心安装摘要。列出注册漂移、外来平台路径、缺入口及待重载会话，不以脚本安装成功替代真实握手。该诊断默认只读，不能自动修复无关服务；`mcp/install.sh --check` 仍仅表示安装入口预检，不冒充运行期诊断。
+安装或升级结束后，按 [环境诊断与现场登记](../references/environment_diagnostics.md) 执行 `python3 tools/mcp_doctor.py --json`；从明确源码仓安装时附 `--source <源码根>` 检查核心安装摘要。列出注册漂移、外来平台路径、缺入口及待重载会话，不以脚本安装成功替代真实握手。该诊断默认只读；确认漂移属于 ICODE 受管条目后，可显式执行 `python3 tools/mcp_doctor.py --fix`（可加 `--only <name>`、`--probe`），它只按导出条目重定位 Node 路径并先备份，不改无关服务；`mcp/install.sh --check` 仍仅表示安装入口预检，不冒充运行期诊断。
 
 - **与 `doc` / `docx` / `status` / `list` 并列**：均为独立步骤，不参与 1~6 流程推进
 - **建议时机**：clone 仓库后立即跑一次；后续 install.sh 升级时再跑（增量更新）

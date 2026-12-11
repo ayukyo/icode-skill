@@ -35,6 +35,7 @@ from local_mcp_common import (  # noqa: E402
     load_config,
     ok,
 )
+from environment_diagnostics import ensure_event_loop_support  # noqa: E402
 from mcp.server.fastmcp import FastMCP  # noqa: E402
 
 SERVER_NAME = "icode-mail-observe"
@@ -449,4 +450,5 @@ def save_attachment(mailbox: str, uid: str, part_id: str) -> dict[str, Any]:
 
 
 if __name__ == "__main__":
+    ensure_event_loop_support()
     mcp.run()

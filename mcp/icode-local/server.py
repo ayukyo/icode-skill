@@ -15,6 +15,7 @@ if str(LIB_DIR) not in sys.path:
 
 from local_mcp_common import (READ_ONLY_ANNOTATIONS, MANAGED_WRITE_ANNOTATIONS,
                               fail, module_config_profile, ok)
+from environment_diagnostics import ensure_event_loop_support  # noqa: E402
 from mcp.server.fastmcp import FastMCP
 
 SERVER_NAME = "icode-local"
@@ -219,4 +220,5 @@ for _tool in mcp._tool_manager.list_tools():
             _tool.output_schema["title"] = _tool.name.split("_", 1)[1] + "DictOutput"
 
 if __name__ == "__main__":
+    ensure_event_loop_support()
     mcp.run()

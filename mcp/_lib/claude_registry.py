@@ -118,12 +118,37 @@ def _write_cfg(path: Path, cfg: dict) -> None:
             pass
 
 
-def export_entry(name: str, entry: dict) -> Path:
-    """把 server 描述导出到 ENTRY_DIR/<name>.json（原子写），供 Codex 注册分支读取。"""
-    _check_registry_path(ENTRY_DIR)
-    ENTRY_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
-    target = ENTRY_DIR / f"{name}.json"
-    _write_cfg(target, entry)
+def _with_export_metadata(entry: dict) -> dict:
+    """记录导出条目来源，供漂移诊断区分「本机生成」与「外来/过期副本」。
+
+    只写元数据，不改 command/args/env/cwd；宿主比对与 Codex 注册均忽略该键。
+    """
+    payload = dict(entry)
+    payload["_meta"] = {
+        "schema_version": 1,
+        "host_os": "windows" if os.name == "nt" else "posix",
+        "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    }
+    return payload
+
+
+def without_export_metadata(entry):
+    """Return the executable shape of an export, dropping ICODE provenance."""
+    if isinstance(entry, dict):
+        return {key: value for key, value in entry.items() if key != "_meta"}
+    return entry
+
+
+def export_entry(name: str, entry: dict, directory=None) -> Path:
+    """把 server 描述导出到 ENTRY_DIR/<name>.json（原子写），供 Codex 注册分支读取。
+
+    ``directory`` 仅供显式修复路径写入同一导出目录，默认仍是 ENTRY_DIR。
+    """
+    target_dir = Path(directory).expanduser().absolute() if directory is not None else ENTRY_DIR
+    _check_registry_path(target_dir)
+    target_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    target = target_dir / f"{name}.json"
+    _write_cfg(target, _with_export_metadata(entry))
     return target
 
 

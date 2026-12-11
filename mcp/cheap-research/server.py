@@ -65,6 +65,10 @@ _SERVER_DIR = Path(__file__).resolve().parent
 if str(_SERVER_DIR) not in sys.path:
     sys.path.insert(0, str(_SERVER_DIR))
 
+_LIB_DIR = Path(__file__).resolve().parents[1] / "_lib"
+if str(_LIB_DIR) not in sys.path:
+    sys.path.insert(0, str(_LIB_DIR))
+from environment_diagnostics import ensure_event_loop_support  # noqa: E402
 from mcp.server.fastmcp import FastMCP  # noqa: E402
 from mcp.types import ToolAnnotations  # noqa: E402
 
@@ -2041,4 +2045,5 @@ async def select_template(
 
 
 if __name__ == "__main__":
+    ensure_event_loop_support()
     mcp.run()

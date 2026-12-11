@@ -25,6 +25,7 @@ from local_mcp_common import (  # noqa: E402
     resolve_allowed_path,
     sha256_file,
 )
+from environment_diagnostics import ensure_event_loop_support  # noqa: E402
 from mcp.server.fastmcp import FastMCP  # noqa: E402
 
 SERVER_NAME = "icode-evidence"
@@ -183,4 +184,5 @@ def inspect_corpus(root: str, extensions: list[str] | None = None, max_files: in
 
 
 if __name__ == "__main__":
+    ensure_event_loop_support()
     mcp.run()

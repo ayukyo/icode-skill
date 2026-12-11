@@ -245,6 +245,7 @@ def _export(name):
 def _matches(host, actual, entry):
     if actual is None or entry is None:
         return False
+    entry = claude_registry.without_export_metadata(entry)
     if host == "claude":
         return actual == entry
     expected = {key: entry[key] for key in ("command", "args", "env") if entry.get(key) is not None}

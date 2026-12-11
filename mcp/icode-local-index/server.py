@@ -19,6 +19,7 @@ if str(LIB_DIR) not in sys.path:
     sys.path.insert(0, str(LIB_DIR))
 
 from local_mcp_common import MANAGED_WRITE_ANNOTATIONS, READ_ONLY_ANNOTATIONS, LocalPathPolicyError, access_policy, describe, expand_path, fail, load_config, ok, resolve_allowed_path  # noqa: E402
+from environment_diagnostics import ensure_event_loop_support  # noqa: E402
 from mcp.server.fastmcp import FastMCP  # noqa: E402
 
 SERVER_NAME = "icode-local-index"
@@ -246,4 +247,5 @@ def query_index(root: str, query: str, limit: int = 20) -> dict[str, Any]:
 
 
 if __name__ == "__main__":
+    ensure_event_loop_support()
     mcp.run()

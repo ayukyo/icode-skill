@@ -13,6 +13,7 @@ if str(LIB_DIR) not in sys.path:
     sys.path.insert(0, str(LIB_DIR))
 
 from local_mcp_common import READ_ONLY_ANNOTATIONS, describe, expand_path, fail, load_config, ok  # noqa: E402
+from environment_diagnostics import ensure_event_loop_support  # noqa: E402
 from mcp.server.fastmcp import FastMCP  # noqa: E402
 
 SERVER_NAME = "icode-mcp-policy"
@@ -274,4 +275,5 @@ def _evaluate_logical(data: dict[str, Any], path: Path, step: str, server: str,
 
 
 if __name__ == "__main__":
+    ensure_event_loop_support()
     mcp.run()

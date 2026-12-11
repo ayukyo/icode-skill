@@ -235,7 +235,7 @@ def test_multihost_removal_preserves_export_and_foreign_json(env):
     assert r.finish(plan, [installed])["status"] == "complete"
     for host in ("claude", "codebuddy", "workbuddy"):
         assert r._actual(host, "a") is None
-    assert r._export("a") == entry
+    assert r.claude_registry.without_export_metadata(r._export("a")) == entry
     assert json.loads(r._config("workbuddy").read_text())["foreign"] is True
     assert r._actual("workbuddy", "user") == {"command": "keep"}
 
@@ -322,7 +322,7 @@ else:
     monkeypatch.setenv("TEST_CODEX_FAIL", "1")
     assert r.finish(plan, [installed])["status"] == "conflict"
     assert (installed / "mcp/a/server.py").exists()
-    assert r._export("a") == entry
+    assert r.claude_registry.without_export_metadata(r._export("a")) == entry
     assert r._actual("codex", "a") is not None
     monkeypatch.delenv("TEST_CODEX_FAIL")
     assert r.finish(r.prepare(source, [installed], "all", state_root=state), [installed])["status"] == "complete"
@@ -414,7 +414,7 @@ def test_unselected_codex_keeps_shared_payload_and_export(env, monkeypatch):
     assert result["status"] == "complete" and result["retained"] == 1
     assert r.claude_registry.inspect("a") is None
     assert (installed / "mcp/a/server.py").exists()
-    assert r._export("a") == entry
+    assert r.claude_registry.without_export_metadata(r._export("a")) == entry
 
 
 def test_cli_dry_run_and_conflict_exit_codes_do_not_expose_values(env, capsys):
