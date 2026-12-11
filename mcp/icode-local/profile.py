@@ -52,9 +52,17 @@ def _entry_source_dir(node: dict) -> Path:
         raise RuntimeError('invalid host arguments')
     scripts = [_path(value, base=base) for value in args
                if isinstance(value, str) and Path(value).name == 'server.py']
-    if len(scripts) != 1:
-        raise RuntimeError('entry has no unambiguous Python server path')
-    return scripts[0].parent
+    if len(scripts) == 1:
+        return scripts[0].parent
+    proxies = [_path(value, base=base) for value in args
+               if isinstance(value, str) and Path(value).name == 'server.mjs']
+    if len(proxies) == 1:
+        try:
+            # <target>/node/src/server.mjs -> <target>
+            return proxies[0].parents[2]
+        except IndexError:
+            raise RuntimeError('node proxy path is too shallow') from None
+    raise RuntimeError('entry has no unambiguous server path')
 
 
 def _entry_config(node: dict, env_name: str) -> Path | None:
@@ -73,9 +81,17 @@ def _entry_config(node: dict, env_name: str) -> Path | None:
         raise RuntimeError('invalid host arguments')
     scripts = [_path(value, base=base) for value in args
                if isinstance(value, str) and Path(value).name == 'server.py']
-    if len(scripts) != 1:
-        raise RuntimeError('legacy entry has no unambiguous Python server path')
-    default = scripts[0].parent / 'config.json'
+    if len(scripts) == 1:
+        default = scripts[0].parent / 'config.json'
+    else:
+        proxies = [_path(value, base=base) for value in args
+                   if isinstance(value, str) and Path(value).name == 'server.mjs']
+        if len(proxies) != 1:
+            raise RuntimeError('legacy entry has no unambiguous server path')
+        try:
+            default = proxies[0].parents[2] / 'config.json'
+        except IndexError:
+            raise RuntimeError('node proxy path is too shallow') from None
     return _validated_config(default) if default.exists() else None
 
 
@@ -119,14 +135,7 @@ def _check_config_paths(module: str, path: Path, *, original_dir: Path | None = 
 
 
 def _check_policy_dependency(node: dict, config_path: Path | None) -> None:
-    transport = node.get('transport', node)
-    cwd = transport.get('cwd', node.get('cwd'))
-    base = _path(cwd) if cwd else None
-    scripts = [_path(value, base=base) for value in transport.get('args', [])
-               if isinstance(value, str) and Path(value).name == 'server.py']
-    if len(scripts) != 1:
-        raise RuntimeError('policy entry has no unambiguous source directory')
-    original_dir = scripts[0].parent
+    original_dir = _entry_source_dir(node)
     config = _read(config_path, 'policy configuration') if config_path else {}
     policy = _path(config.get('policy_file', str(original_dir / 'policy.json')), base=original_dir)
     data = _read(policy, 'policy dependency')
@@ -182,11 +191,21 @@ def prepare_profile(target: Path, hosts: list[str]) -> dict:
                 raise RuntimeError('existing local entry has no explicit profile path')
             cwd = transport.get('cwd', unified.get('cwd'))
             base = _path(cwd) if cwd else None
-            scripts = [_path(value, base=base) for value in transport.get('args', [])
+            args = transport.get('args', [])
+            scripts = [_path(value, base=base) for value in args
                        if isinstance(value, str) and Path(value).name == 'server.py']
-            if len(scripts) != 1:
+            proxies = [_path(value, base=base) for value in args
+                       if isinstance(value, str) and Path(value).name == 'server.mjs']
+            if len(scripts) == 1:
+                source_dir = scripts[0].parent
+            elif len(proxies) == 1:
+                try:
+                    source_dir = proxies[0].parents[2]
+                except IndexError:
+                    raise RuntimeError('node proxy path is too shallow') from None
+            else:
                 raise RuntimeError('existing local entry has no unambiguous source directory')
-            policy_dir = scripts[0].parent.parent / 'icode-mcp-policy'
+            policy_dir = source_dir.parent / 'icode-mcp-policy'
             unified_profile = _path(env['ICODE_LOCAL_CONFIG'], base=base)
             profile_paths.add(unified_profile)
             check_runtime_dependencies(unified_profile, module_dirs)

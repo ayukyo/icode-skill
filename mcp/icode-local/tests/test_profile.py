@@ -21,6 +21,24 @@ class ProfileTests(unittest.TestCase):
             return {'command': 'python', 'args': [str(self.base / 'old/server.py')], 'env': {ENV['workspace']: str(self.config)}}
         return None
 
+    def test_node_proxy_entry_source_and_config_are_recognized(self):
+        target = self.base / 'node-target'
+        (target / 'node' / 'src').mkdir(parents=True)
+        (target / 'config.json').write_text('{}')
+        entry = {
+            'command': 'node',
+            'args': [str(target / 'node' / 'src' / 'server.mjs')],
+            'cwd': str(target),
+            'env': {ENV['workspace']: str(self.config)},
+        }
+        self.assertEqual(self.profile._entry_source_dir(entry), target.resolve())
+        self.assertEqual(
+            self.profile._entry_config(entry, ENV['workspace']), self.config.resolve())
+        without_env = {key: value for key, value in entry.items() if key != 'env'}
+        self.assertEqual(
+            self.profile._entry_config(without_env, ENV['workspace']),
+            (target / 'config.json').resolve())
+
     def test_preflight_is_read_only_setup_writes_only_paths(self):
         with mock.patch.object(self.profile, '_actual', side_effect=self.entries):
             proposed = self.profile.prepare_profile(self.target, ['claude'])
