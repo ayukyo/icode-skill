@@ -53,7 +53,9 @@ def test_export_only_does_not_touch_unselected_claude_config(tmp_path, monkeypat
     with patch.object(module, "CLAUDE_JSON", config), patch.object(module, "ENTRY_DIR", tmp_path / "entries"):
         module.register("demo", entry)
     assert config.read_bytes() == original
-    assert json.loads((tmp_path / "entries/demo.json").read_text(encoding="utf-8")) == entry
+    exported = json.loads((tmp_path / "entries/demo.json").read_text(encoding="utf-8"))
+    assert module.without_export_metadata(exported) == entry
+    assert exported["_meta"]["host_os"] in {"windows", "posix"}
 
 
 def test_stale_fixed_temporary_files_are_never_overwritten(tmp_path):
