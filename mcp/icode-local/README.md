@@ -25,6 +25,24 @@ python profile.py setup-profile --target /absolute/mcp/icode-local --hosts claud
 
 `preflight` 只读，可用于首次安装不存在的目标目录。`setup-profile` 在注册前原子写入路径引用。两者只读取所选宿主，优先使用旧注册的原模块配置环境变量，其次从明确的原 Python 入口推导默认配置。宿主路径冲突时拒绝迁移，可逐宿主迁移到独立安装目录。原配置正文不复制、不写入日志。旧目录中可能被发行覆盖的 policy 权限若与新发行不一致，也拒绝迁移，须先将自定义规则放到独立配置数据位置。旧注册的退出由父收敛器在新注册验证后处理。
 
+## 无事件循环运行（CLI / worker）
+
+当宿主 loopback 被拦截、FastMCP 无法在 `initialize` 前启动时，用同一份业务函数提供同步入口：
+
+```sh
+# POSIX
+.venv/bin/python cli.py list
+.venv/bin/python cli.py schema workspace_inspect_workspace
+.venv/bin/python cli.py call workspace_describe_capabilities
+.venv/bin/python cli.py call workspace_inspect_workspace --args-json '{"path":"/absolute/path"}'
+.venv/bin/python cli.py dump-manifest > /tmp/icode-local-tools.json
+
+# Windows
+.venv\Scripts\python.exe cli.py call workspace_describe_capabilities
+```
+
+`call` 输出与 MCP 结构化返回一致；结果含 `error_code` 时退出码为 1，工具名/参数错误为 2。`worker` 是给适配器用的按行 JSON 协议（非用户入口；`ok=true` 表示调用完成，工具级失败看 `result.error_code`），`dump-manifest` 输出带 `inputSchema`/`outputSchema`/annotations 的完整契约。`health_probe_python_server` 需要 asyncio 事件循环；loopback 被拦时返回 `requires_event_loop`，应在回环恢复后通过 MCP/CI 验证。自定义统一服务配置用 `ICODE_LOCAL_CONFIG` 环境变量，或在子命令前加 `--config <path>`。
+
 验证命令（需安装 requirements）：
 
 ```sh

@@ -34,6 +34,8 @@
 > 完整说明见各 `mcp/<name>/README.md`。**vision-bridge 需配 KEY（三件套）才能用**；cheap-research 分三类 capability——`local` 6 个（describe_capabilities / scan_patterns / trace_refs / validate_migration_ops / parse_project_id / scan_modules）+ `fetch` 1 个（fetch_remote）**不依赖 LLM provider，未配 KEY 也照常可用**，仅 `llm` 8 个（summarize / retrieve_similar / fill_template / extract / propose_repo_facts / diff_summary / generate_filename / select_template）需配三件套。其余无需 KEY 即可安装。
 >
 > **⚠️ playwright 警告**：24 个工具 schema 永久加载到 system prompt，**非前端项目 token 性价比低**。建议：前端项目保留，全部项目通用时不装。
+>
+> **loopback 检查**：安装后在目标宿主会话运行 `python3 tools/mcp_doctor.py --json`，查看 `runtime.loopback`。若 `available=false`，Python FastMCP 服务会以 `ICODE_MCP_LOOPBACK_BLOCKED` 退出；不要把它当作已可用。此时改用同一安装目录的同步 CLI（`mcp/icode-local/cli.py call ...`）作为声明降级，或先恢复 `127.0.0.1`/`::1` 后重启宿主。CLI 不创建事件循环，`health_probe_python_server` 等工具会明确返回 `requires_event_loop`。
 
 ## 命令
 
