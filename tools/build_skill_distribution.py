@@ -129,8 +129,10 @@ def component_for(path):
         return "ui"
     # These helpers only install Node MCP services; shared workflow gates do
     # not import them. Keep them beside the locked packages in the MCP payload.
-    if name in {"mcp/_lib/node_packages.py", "mcp/_lib/node_registration.py",
-                "mcp/_lib/install_managed_node_mcp.sh"}:
+    if (name in {"mcp/_lib/node_packages.py", "mcp/_lib/node_registration.py",
+                 "mcp/_lib/install_managed_node_mcp.sh",
+                 "mcp/_lib/fastmcp_worker.py", "mcp/_lib/transport_adapter.py"}
+            or name.startswith("mcp/_lib/node-proxy/")):
         return "mcp"
     # Publishing/website maintenance belongs with developer resources, so the
     # bounded core retains runtime tools without raising its import budget.
