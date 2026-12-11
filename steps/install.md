@@ -27,7 +27,7 @@
 | **context7** | npm | 库文档实时查询，步骤 0/1/4 | ❌ |
 | **playwright** ⚠️ | npm | 浏览器自动化，步骤 5/6（**仅前端项目**） | ❌ |
 | **cheap-research** | Python venv | 便宜 LLM 推理降本（各步骤正文执行点的候选/压缩/结构化提取子任务），未装走 Agent(model="haiku") 兜底 | ✅ 推荐装（LLM 类工具需配三件套；本地/网络类工具不依赖） |
-| **icode-local** | 一份 Python venv | workspace/evidence/index/health/policy 五模块，28 个聚合及前缀工具 | ❌ |
+| **icode-local** | 一份 Python venv（adapter: fastmcp/node/cli） | workspace/evidence/index/health/policy 五模块，28 个聚合及前缀工具 | ❌ |
 | **icode-device-observe** | Python venv | 命名 profile 的 SSH/ADB/fixture 只读设备观测 | ❌ |
 | **icode-mail-observe** | Python venv | 可选的无人值守/邮箱范围搜索 IMAP 适配器；普通网页链接直接复用已登录浏览器 | ❌（仅启用 IMAP 时需自行配置邮箱凭据） |
 
@@ -35,7 +35,7 @@
 >
 > **⚠️ playwright 警告**：24 个工具 schema 永久加载到 system prompt，**非前端项目 token 性价比低**。建议：前端项目保留，全部项目通用时不装。
 >
-> **loopback 检查**：安装后在目标宿主会话运行 `python3 tools/mcp_doctor.py --json`，查看 `runtime.loopback`。若 `available=false`，Python FastMCP 服务会以 `ICODE_MCP_LOOPBACK_BLOCKED` 退出；不要把它当作已可用。此时改用同一安装目录的同步 CLI（`mcp/icode-local/cli.py call ...`）作为声明降级，或先恢复 `127.0.0.1`/`::1` 后重启宿主。CLI 不创建事件循环，`health_probe_python_server` 等工具会明确返回 `requires_event_loop`。
+> **loopback 检查**：安装后在目标宿主会话运行 `python3 tools/mcp_doctor.py --json`，查看 `runtime.loopback` 与 `adapter`。若 `available=false` 且 Node/npm 可用，安装器选择 `node` adapter（Node proxy 不依赖回环，原生工具仍可见）；若 node 也不可用，才保留 FastMCP fail-fast 并用同一安装目录的同步 CLI（`mcp/icode-local/cli.py call ...`）作为声明降级。`ICODE_LOCAL_ADAPTER=fastmcp|node|cli` 可覆盖；node 需 Node>=18+npm，npm 失败回退。CLI 不创建事件循环，`health_probe_python_server` 等工具会明确返回 `requires_event_loop`。
 
 ## 命令
 

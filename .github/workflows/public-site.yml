@@ -135,6 +135,12 @@ jobs:
         run: node tests/test_doc_reader_core.js
       - name: Windows installer and unavailable MCP gate regressions
         run: python -m pytest -p no:anyio tests/test_mcp_install_reconcile.py tests/test_skill_retirement.py tests/test_claude_registry_unit.py tests/test_thinking_gate_unavailable.py tests/test_mcp_gate_unavailable.py -q
+      - name: Windows Node proxy dependencies and unit tests
+        run: |
+          cd mcp/icode-local/node
+          npm ci --omit=dev --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm test
       - name: Windows unified local MCP and replacement contracts
         run: |
           python -m pytest -p no:anyio mcp/icode-local/tests tests/test_local_mcp_replacement_install.py tests/test_local_mcp_policy_health_transport.py -q
@@ -259,6 +265,11 @@ jobs:
           path: docs/nbl/verification/*.png
           if-no-files-found: ignore
           retention-days: 7
+      - name: Node proxy dependencies and unit tests
+        run: |
+          cd mcp/icode-local/node
+          npm ci --omit=dev --no-audit --no-fund
+          npm test
       - name: Offline regression tests
         run: |
           python3 -m pytest -p no:anyio tests/test_node_packages.py tests/test_node_registration.py tests/test_node_direct_install.py -q

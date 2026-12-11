@@ -163,6 +163,7 @@ class CliUnitTests(unittest.TestCase):
         self.assertEqual(code, 0)
         data = self.payload(output)
         rows = {row["name"]: row for row in data["tools"]}
+        self.assertEqual(data["contract_version"], 1)
         self.assertEqual(len(rows), 4)
         self.assertTrue(rows["slow"]["async"])
         self.assertTrue(all(isinstance(row["inputSchema"], dict) for row in data["tools"]))
@@ -256,6 +257,7 @@ class CliIntegrationTests(unittest.TestCase):
         self.assertEqual(code, 0)
         data = json.loads(output)
         rows = {row["name"]: row for row in data["tools"]}
+        self.assertEqual(data["contract_version"], 1)
         self.assertEqual(len(rows), 28)
         self.assertFalse(data["api_key_required"])
         self.assertTrue(rows["health_probe_python_server"]["async"])

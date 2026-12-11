@@ -118,6 +118,16 @@ def _write_cfg(path: Path, cfg: dict) -> None:
             pass
 
 
+def _adapter_for(entry: dict) -> str:
+    """Infer the transport adapter from the executable shape."""
+    args = [str(item).lower() for item in (entry.get("args") or [])]
+    if any(item.endswith("server.mjs") for item in args):
+        return "node"
+    if any(item.endswith("server.py") for item in args):
+        return "fastmcp"
+    return "unknown"
+
+
 def _with_export_metadata(entry: dict) -> dict:
     """记录导出条目来源，供漂移诊断区分「本机生成」与「外来/过期副本」。
 
@@ -126,6 +136,7 @@ def _with_export_metadata(entry: dict) -> dict:
     payload = dict(entry)
     payload["_meta"] = {
         "schema_version": 1,
+        "adapter": _adapter_for(entry),
         "host_os": "windows" if os.name == "nt" else "posix",
         "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
     }

@@ -23,7 +23,7 @@ import client_registry
 HOSTS = ("claude", "codex", "codebuddy", "workbuddy")
 CATALOG = ".icode-mcp-desired.json"
 DISTRIBUTION_CATALOG = "servers.json"
-RUNTIME = {".venv", ".cache", "__pycache__"}
+RUNTIME = {".venv", ".cache", "__pycache__", "node_modules"}
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*\Z")
 CODEX_TIMEOUT_SECONDS = 30
 REPLACEMENT_PAYLOAD_FILES = ("server.py", "tools_manifest.json", "requirements.txt",

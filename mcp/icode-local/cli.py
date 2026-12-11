@@ -27,6 +27,7 @@ from typing import Any, TextIO
 LOCAL = Path(__file__).resolve().parent
 SERVER_PATH = LOCAL / "server.py"
 MANIFEST_PATH = LOCAL / "tools_manifest.json"
+CONTRACT_VERSION = 1
 
 
 class CliError(Exception):
@@ -271,6 +272,7 @@ def _dispatch(command: str, args: argparse.Namespace, server: ModuleType,
                 "annotations": _annotations(tool),
             })
         _emit({
+            "contract_version": CONTRACT_VERSION,
             "server": data.get("server"),
             "api_key_required": data.get("api_key_required"),
             "purpose": data.get("purpose"),

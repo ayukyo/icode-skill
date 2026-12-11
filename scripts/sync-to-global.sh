@@ -616,7 +616,7 @@ sync_icode_payload() {
       --exclude='.claude/' --exclude='.worktrees/' \
       --exclude='demo/' --exclude='tests/' \
       --exclude='.icode-install-owner.json' \
-      --exclude='.venv' --exclude='mcp/*/config.json' \
+      --exclude='.venv' --exclude='node_modules' --exclude='mcp/*/config.json' \
       "$DEV_REPO/" "$dst/"
   else
     sync_with_cp "$dst" "$report_dst"
@@ -765,7 +765,7 @@ reclaim_runtime_dirs() {
       fi
     fi
   done < <(cd "$backup" 2>/dev/null && find . \
-      \( -type d \( -name '.venv' -o -name '__pycache__' -o -name '.cache' \) \
+      \( -type d \( -name '.venv' -o -name '__pycache__' -o -name '.cache' -o -name 'node_modules' \) \
          -print -prune \) \
       | sed 's|^\./||')
 }

@@ -237,6 +237,21 @@ def _entry_status(entry, windows, resolve_path=None):
     return "static_ok"
 
 
+def _entry_adapter(entry):
+    """Return the transport adapter recorded in, or inferable from, an entry."""
+    if not isinstance(entry, dict):
+        return None
+    meta = entry.get("_meta")
+    if isinstance(meta, dict) and isinstance(meta.get("adapter"), str):
+        return meta["adapter"]
+    args = entry.get("args") or []
+    if any(str(item).lower().endswith("server.mjs") for item in args):
+        return "node"
+    if any(str(item).lower().endswith("server.py") for item in args):
+        return "fastmcp"
+    return None
+
+
 def diagnose_registration(host_config, entries_dir=None, *, system=None, max_servers=100, resolve_path=None):
     """Read JSON mcpServers or Codex TOML mcp_servers under one path policy.
 
@@ -288,7 +303,8 @@ def diagnose_registration(host_config, entries_dir=None, *, system=None, max_ser
     windows = (system or os.name).lower() in {"windows", "win32", "nt"}
     for name in names:
         row = {"name": name if SERVER_NAME.fullmatch(name) else "<invalid-name>",
-               "status": "missing", "drift": False, "different_fields": [], "expected_status": "absent"}
+               "status": "missing", "drift": False, "different_fields": [], "expected_status": "absent",
+               "adapter": _entry_adapter(servers.get(name)) or _entry_adapter(exports.get(name))}
         if not SERVER_NAME.fullmatch(name):
             row["status"] = "invalid_name"
         else:
