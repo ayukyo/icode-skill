@@ -245,6 +245,9 @@ def _export(name):
 def _matches(host, actual, entry):
     if actual is None or entry is None:
         return False
+    # Exports carry provenance; a host that adopted a raw export may still
+    # carry the same marker. Compare the executable shape on both sides.
+    actual = claude_registry.without_export_metadata(actual)
     entry = claude_registry.without_export_metadata(entry)
     if host == "claude":
         return actual == entry
