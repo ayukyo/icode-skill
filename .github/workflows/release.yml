@@ -52,6 +52,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # A failed asset upload can leave a release with no attachments.
+          # Recreate it so a retry after a transient upload failure is safe.
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release delete "$GITHUB_REF_NAME" --yes
+          fi
           gh release create "$GITHUB_REF_NAME" --verify-tag --target "$GITHUB_SHA" \
             --title "ICODE $GITHUB_REF_NAME" --notes-file "docs/releases/$GITHUB_REF_NAME.md" --latest \
             "$RUNNER_TEMP/release-assets/icode-$GITHUB_REF_NAME.tar.gz" \
