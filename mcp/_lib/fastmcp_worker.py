@@ -209,6 +209,17 @@ def _invoke(tool: Any, args: dict[str, Any]) -> Any:
         coroutine.send(None)
     except StopIteration as stop:
         return stop.value
+    except RuntimeError as exc:
+        # asyncio.get_running_loop()/get_event_loop() fail before the first
+        # await in async HTTP clients.  Report the stable boundary instead of
+        # a generic worker crash.
+        detail = str(exc).lower()
+        if "running event loop" in detail or "current event loop" in detail:
+            raise WorkerError(
+                "requires_event_loop",
+                f"{tool.name} needs an asyncio event loop; use FastMCP on a loopback-capable host",
+            ) from exc
+        raise WorkerError("worker_crashed", f"{type(exc).__name__}: {exc}") from exc
     except Exception as exc:
         raise WorkerError("worker_crashed", f"{type(exc).__name__}: {exc}") from exc
     finally:

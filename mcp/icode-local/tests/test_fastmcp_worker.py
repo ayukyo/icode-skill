@@ -40,6 +40,13 @@ FAKE_SERVER = textwrap.dedent('''
         import asyncio
         await asyncio.sleep(0)
         return {"answer": "loop"}
+
+    @mcp.tool()
+    async def needs_running_loop() -> dict:
+        """An async tool whose HTTP client probes the running loop first."""
+        import asyncio
+        asyncio.get_running_loop()
+        return {"answer": "loop"}
 ''')
 
 
@@ -74,7 +81,7 @@ class FastMCPWorkerTests(unittest.TestCase):
         self.assertEqual(data["contract_version"], 1)
         self.assertEqual(data["server"], "fake-server")
         names = {tool["name"] for tool in data["tools"]}
-        self.assertEqual(names, {"echo", "local_async", "needs_loop"})
+        self.assertEqual(names, {"echo", "local_async", "needs_loop", "needs_running_loop"})
         for tool in data["tools"]:
             self.assertFalse(tool["async"])
             self.assertEqual(tool["inputSchema"]["type"], "object")
@@ -91,6 +98,11 @@ class FastMCPWorkerTests(unittest.TestCase):
 
     def test_async_tool_that_awaits_returns_a_stable_error(self):
         response = self.run_worker({"id": 3, "tool": "needs_loop", "args": {}})
+        self.assertFalse(response["ok"])
+        self.assertEqual(response["error"]["code"], "requires_event_loop")
+
+    def test_async_tool_probing_the_running_loop_returns_a_stable_error(self):
+        response = self.run_worker({"id": 5, "tool": "needs_running_loop", "args": {}})
         self.assertFalse(response["ok"])
         self.assertEqual(response["error"]["code"], "requires_event_loop")
 
